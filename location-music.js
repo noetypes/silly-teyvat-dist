@@ -15,34 +15,42 @@ export function mountLocationMusic({host,getContext,adapter=createMediaAdapter(g
     picker.innerHTML=`<header><div><h2 id="gi-location-music-title">Waypoint music</h2><p class="gi-music-location"></p></div><button type="button" data-music="close-picker" aria-label="Close waypoint music">×</button></header>
         <p>Select exploration tracks. Multiple tracks play in a shuffled cycle.</p><div class="gi-music-choices" role="group" aria-label="Exploration music"></div>
         <section class="gi-music-combat"><h3>Battle music</h3><label>Battle track<select data-music-combat aria-label="Battle music track"></select></label><small>The battle track is excluded from exploration. It loops during a fight here, wherever it starts, then the exploration song resumes.</small></section>
-        <p class="gi-music-wilderness-note" hidden>Battle music can be set at any waypoint.</p><p class="gi-music-now" role="status" aria-live="polite"></p><p class="gi-music-status" role="status" aria-live="polite"></p>
+        <p class="gi-music-now" role="status" aria-live="polite"></p><p class="gi-music-status" role="status" aria-live="polite"></p>
         <footer><button type="button" data-music="library">Manage music library</button><button type="button" data-music="close-picker">Cancel</button><button type="button" data-music="save">Save waypoint music</button></footer>`;
     host.append(library,picker);const nowPlaying=[...library.querySelectorAll('.gi-music-now'),...picker.querySelectorAll('.gi-music-now')];
     const abort=new AbortController(),on=(node,type,handler)=>node.addEventListener(type,handler,{signal:abort.signal});
-    let disposed=false,busy=false,locationId='',draft=new Set(),combatDraft=null,lastOn=false,lastCombat=false,lastViewed=null,chatKey='';
+    let disposed=false,busy=false,locationId='',draft=new Set(),combatDraft=null,lastOn=false,lastManage=false,lastCombat=false,lastViewed=null,chatKey='',lastSyncKey='';
     // A transformation shown on the battle board, before the round is saved: the music changes with it.
     const liveForms=new Set();
     const status=(dialog,text)=>{dialog.querySelector('.gi-music-status').textContent=text;};
-    const player=providedPlayer || createLocationMusicPlayer({onState:paintPlaying,onError:text=>{if(!disposed){status(library,text);status(picker,text);announce(text);}}});
-    function paintPlaying(){
-        if(disposed)return;
+    const player=providedPlayer || createLocationMusicPlayer({onState:()=>paintPlaying(),onError:text=>{if(!disposed){status(library,text);status(picker,text);announce(text);}}});
+    function paintPlaying(force=false){
+        if(disposed||(!force&&!library.open&&!picker.open))return;
         const state=player.status,label=state.track?.label || state.track?.name;
         const text=state.blocked?'Music is blocked. Choose Enable audio in the library.':label&&state.playing?`${state.mode==='preview'?'Preview':state.mode==='combat'?'Combat':'Now playing'}: ${label}`:'No music playing.';
         for(const node of nowPlaying)if(node.textContent!==text)node.textContent=text;
-        for(const button of library.querySelectorAll('[data-music="preview"]')){const playing=state.mode==='preview'&&state.track?.id===button.closest('[data-music-id]').dataset.musicId;button.textContent=playing?'Stop preview':'Preview';button.setAttribute('aria-pressed',String(playing));}
+        if(force||library.open)for(const button of library.querySelectorAll('[data-music="preview"]')){const playing=state.mode==='preview'&&state.track?.id===button.closest('[data-music-id]').dataset.musicId;button.textContent=playing?'Stop preview':'Preview';button.setAttribute('aria-pressed',String(playing));}
     }
-    function sync(){
+    function sync(force=false){
         if(disposed)return;
         const ctx=getContext(),prefs=musicSettings(ctx);
-        const identity=JSON.stringify([ctx.groupId ?? ctx.characterId,ctx.getCurrentChatId?.() || ctx.chatId || '']);
-        if(chatKey&&chatKey!==identity){library.close();picker.close();player.stopPreview();liveForms.clear();}
-        const cue=locationMusicCue(ctx,lastViewed,new Set([...encounterForms(ctx),...liveForms]));
+        const identity=`${ctx.groupId ?? ctx.characterId ?? ''}\0${ctx.getCurrentChatId?.() || ctx.chatId || ''}`;
+        if(chatKey&&chatKey!==identity){library.close();picker.close();player.stopPreview();liveForms.clear();lastSyncKey='';}
         chatKey=identity;
-        if(!lastOn){library.close();picker.close();}
-        player.configure({...cue,active:lastOn,enabled:lastOn&&prefs.locationMusicEnabled!==false,volume:volumeLevel(prefs,'music'),inCombat:Boolean(cue.location&&lastCombat)});
+        if(!lastManage){library.close();picker.close();}
+        const forms=encounterForms(ctx);
+        const formsKey=forms.size||liveForms.size?[...new Set([...forms,...liveForms])].sort().join('\x01'):'';
+        const locId=lastViewed?.id || ctx.chatMetadata?.silly_teyvat_world?.location?.id || '';
+        const locMusic=locId?musicLocation(ctx,locId)?.music:null;
+        const enabled=lastOn&&prefs.locationMusicEnabled!==false,volume=volumeLevel(prefs,'music');
+        const syncKey=`${identity}\0${locId}\0${lastManage?1:0}\0${enabled?1:0}\0${lastCombat?1:0}\0${volume}\0${prefs.musicLibrary.length}\0${formsKey}\0${locMusic?(locMusic.tracks || []).join(',')+'|'+(locMusic.combatTrack || ''):''}`;
+        if(!force&&syncKey===lastSyncKey){paintPlaying();return;}
+        lastSyncKey=syncKey;
+        const cue=locationMusicCue(ctx,lastViewed,forms.size||liveForms.size?new Set([...forms,...liveForms]):forms);
+        player.configure({...cue,active:lastManage,enabled,volume,inCombat:Boolean(cue.location&&lastCombat)});
         paintPlaying();
     }
-    function changed(){sync();onChange();}
+    function changed(){sync(true);onChange();}
     function renderLibrary(){
         const prefs=musicSettings(getContext());library.querySelector('[data-music-enabled]').checked=prefs.locationMusicEnabled!==false;
         library.querySelector('[data-music-volume]').value=Math.round(musicVolume(getContext())*100);library.querySelector('[data-music-volume-value]').textContent=Math.round(musicVolume(getContext())*100)+'%';
@@ -69,7 +77,6 @@ export function mountLocationMusic({host,getContext,adapter=createMediaAdapter(g
             const text=document.createElement('span');text.textContent=track.label || track.name;const filename=document.createElement('small');filename.textContent=checkbox.disabled?'Combat only':track.name;text.append(filename);label.append(checkbox,text);choices.append(label);
         }
         if(!tracks.length){const empty=document.createElement('p');empty.textContent='Your music library is empty. Open Manage music library to upload tracks.';choices.append(empty);}
-        picker.querySelector('.gi-music-combat').hidden=false;picker.querySelector('.gi-music-wilderness-note').hidden=true;
         const combat=picker.querySelector('[data-music-combat]');combat.replaceChildren(new Option('No battle track',''),...tracks.map(track=>new Option(track.label || track.name,track.id)));combat.value=combatDraft || '';
     }
     async function upload(){
@@ -93,7 +100,7 @@ export function mountLocationMusic({host,getContext,adapter=createMediaAdapter(g
             if(name==='close-picker'){picker.close();return;}
             if(name==='library'){api.openLibrary();return;}
             if(name==='upload'){void upload();return;}
-            if(name==='unlock'){sync();player.unlock();return;}
+            if(name==='unlock'){sync(true);player.unlock();return;}
             if(name==='rename'){renameMusicTrack(ctx,id,row.querySelector('input').value);status(library,'Track label saved.');renderLibrary();if(picker.open)renderPicker();changed();return;}
             if(name==='preview'){player.preview(musicLibrary(ctx).find(track=>track.id===id));paintPlaying();return;}
             if(name==='remove'){removeMusicTrack(ctx,id);if(player.status.track?.id===id)player.stopPreview();draft.delete(id);if(combatDraft===id)combatDraft=null;renderLibrary();if(picker.open)renderPicker();changed();status(library,'Removed from the library and waypoint playlists. The uploaded file is kept on the server.');return;}
@@ -107,12 +114,12 @@ export function mountLocationMusic({host,getContext,adapter=createMediaAdapter(g
     on(library.querySelector('[data-music-volume]'),'input',event=>{musicSettings(getContext()).locationMusicVolume=Number(event.target.value)/100;library.querySelector('[data-music-volume-value]').textContent=event.target.value+'%';getContext().saveSettingsDebounced();changed();});
     on(picker,'change',event=>{const id=event.target.dataset.musicTrack;if(id){if(event.target.checked)draft.add(id);else draft.delete(id);}if(event.target.matches('[data-music-combat]')){combatDraft=event.target.value || null;if(combatDraft)draft.delete(combatDraft);renderPicker();}});
     const api={
-        sync({on,combat=false,viewed=null}){lastOn=Boolean(on);lastCombat=Boolean(combat);lastViewed=viewed;sync();},
+        sync({on,manage=on,combat=false,viewed=null}){lastOn=Boolean(on);lastManage=Boolean(manage);lastCombat=Boolean(combat);lastViewed=viewed;sync();},
         // The battle board reports a second form as it happens; once the round is saved (or abandoned) the record decides.
         formChanged(form){if(disposed||typeof form!=='string'||!form)return;liveForms.add(form);sync();},
         roundSettled(){if(liveForms.size){liveForms.clear();sync();}},
-        openLibrary(){if(disposed)return;renderLibrary();status(library,'');if(!library.open)library.showModal();},
-        openLocation(id){if(disposed)return;const location=musicLocation(getContext(),id);if(!location){announce('This waypoint is no longer available.');return;}locationId=id;draft=new Set(location.music?.tracks || []);combatDraft=location.music?.combatTrack || null;renderPicker();status(picker,'');if(!picker.open)picker.showModal();},
+        openLibrary(){if(disposed)return;renderLibrary();paintPlaying(true);status(library,'');if(!library.open)library.showModal();},
+        openLocation(id){if(disposed)return;const location=musicLocation(getContext(),id);if(!location){announce('This waypoint is no longer available.');return;}locationId=id;draft=new Set(location.music?.tracks || []);combatDraft=location.music?.combatTrack || null;renderPicker();paintPlaying(true);status(picker,'');if(!picker.open)picker.showModal();},
         dispose(){if(disposed)return;disposed=true;abort.abort();library.close();picker.close();player.dispose();library.remove();picker.remove();},
     };return api;
 }

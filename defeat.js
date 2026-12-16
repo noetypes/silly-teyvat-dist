@@ -4,14 +4,13 @@ import {defaultCharacterLocation,locationCastState} from './location-cast.js';
 import {noteLocationArrival} from './arrival-policy.js';
 import {partyAvatars} from './travel-history.js';
 import {characterProperties,isEnemy} from './character-properties.js';
-import {healParty,USER_KEY} from './combat-state.js';
+import {healParty} from './combat-state.js';
 import {newLocalId} from './local-id.js';
 import {enemyStartPoint,playedEnemy} from './enemy-persona.js';
 
 // Running out of HP sends the party to the nearest Adventurers' Guild, where Katheryne
 // explains how they were found and healed.
 import {isGuildLocation,findKatheryne} from './guild.js';
-export {isGuildLocation,findKatheryne};
 export function nearestGuild(ctx){
     const guilds=worldWaypoints(ctx).filter(w=>isGuildLocation(w.location));
     if(!guilds.length)return null;
@@ -36,7 +35,7 @@ export function regionGuild(ctx,regionName){
 // An enemy has no Guild to wake in: it slips away to a Wilderness waypoint where its kind lives and rests there.
 function resolveEnemyDefeat(ctx,enemy,random){
     const refuge=enemyStartPoint(worldWaypoints(ctx).filter(w=>w.location.id!==activeWorldLocation(ctx)?.location.id),enemy.avatar,random) || enemyStartPoint(worldWaypoints(ctx),enemy.avatar,random);
-    if(!refuge)return null;
+    if(!refuge)return recoverHere(ctx);
     const from=structuredClone(travelState(ctx).location),state=locationCastState(ctx);
     if(state.encounter)state.encounter.enemies=[];
     teleportTo(ctx,refuge.location.id,{record:false});
@@ -50,7 +49,7 @@ function resolveEnemyDefeat(ctx,enemy,random){
 export function resolveDefeat(ctx,random=Math.random){
     const enemy=playedEnemy(ctx);if(enemy)return resolveEnemyDefeat(ctx,enemy,random);
     const guild=nearestGuild(ctx);
-    if(!guild)return null;
+    if(!guild)return recoverHere(ctx);
     const from=structuredClone(travelState(ctx).location),state=locationCastState(ctx);
     const party=partyAvatars(ctx).filter(a=>!isEnemy(ctx,a));
     // The fight is over: leave the wilds, mend everyone and meet Katheryne at the counter.
@@ -58,14 +57,19 @@ export function resolveDefeat(ctx,random=Math.random){
     teleportTo(ctx,guild.location.id,{record:false});
     healParty(ctx);
     const katheryne=findKatheryne(ctx);
-    if(katheryne){
-        state.placements ??= {};state.placements[katheryne.avatar]=guild.location.id;
-        state.encounter={key:newLocalId('encounter'),locationId:guild.location.id,kind:'defeat',rate:100,present:[katheryne.avatar],enemies:[],travellers:party};
-    }
+    if(katheryne)state.placements[katheryne.avatar]=guild.location.id;
+    state.encounter={key:newLocalId('encounter'),locationId:guild.location.id,kind:'defeat',rate:100,present:katheryne?[katheryne.avatar]:[],enemies:[],travellers:party};
     const arrival=noteLocationArrival(ctx,guild.location.id,{kind:'defeat',travellers:party});
     arrival.defeat={from:from?.label || 'the wilds'};
     saveTravel(ctx);
     return {guild:guild.location,from,katheryne:katheryne?.avatar || null,name:ctx.name1 || 'You'};
 }
-export const defeatNarration=(result,userName)=>result.enemy?`${userName} ran out of HP. Hurt and chased off from ${result.from?.label || 'the wilds'}, they slipped away to ${result.guild.label} and rested there until fully healed.`:`${userName} ran out of HP. Adventurers from the Guild found the party near ${result.from?.label || 'the wilds'}, carried everyone to ${result.guild.label} and healed them. The party is back at full health.`;
-export {USER_KEY};
+function recoverHere(ctx){
+    healParty(ctx);saveTravel(ctx);
+    return {guild:null,name:ctx.name1 || 'You'};
+}
+export function defeatNarration(result,userName){
+    if(!result.guild)return `${userName} ran out of HP. The party rested and returned to full health.`;
+    if(result.enemy)return `${userName} ran out of HP. Hurt and chased off from ${result.from?.label || 'the wilds'}, they slipped away to ${result.guild.label} and rested there until fully healed.`;
+    return `${userName} ran out of HP. Adventurers from the Guild found the party near ${result.from?.label || 'the wilds'}, carried everyone to ${result.guild.label} and healed them. The party is back at full health.`;
+}

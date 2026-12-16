@@ -1,6 +1,7 @@
 import {mediaSettings} from './media-store.js';
 import {linkedPersonaAvatars,linkPersona,linkedCard,personaLinks,takeoverAvatar} from './persona-link.js';
-import {cardByAvatar} from './card-index.js';
+import {cardByAvatar,cardByName,cardPosition,invalidateCardLibrary} from './card-index.js';
+import {cardUpdate,keepSpriteFolder,writeCardFields} from './card-profile.js';
 
 let nativePersonas;
 export async function loadPersonaSupport(ctx) {
@@ -77,23 +78,36 @@ export function personaPortrait(ctx, card) {
 }
 export function stageCharacter(ctx,sprite) {
     if (sprite.avatar==='__user__') return personaCard(ctx,sprite.personaAvatar || activePersonaAvatar(ctx));
-    return cardByAvatar(ctx,sprite.avatar) || ctx.characters?.find(c=>c.name===sprite.folder?.split('/')[0]);
+    return cardByAvatar(ctx,sprite.avatar) || cardByName(ctx,sprite.folder?.split('/')[0]);
 }
-export function savePersonaProfile(ctx, card, values) {
+function personaProfile(ctx,card,values){
     if (!card?.isPersona) throw new Error('Select your persona first.');
     const name=String(values.name || '').trim();
     if (!name) throw new Error('Enter a persona name.');
+    if (name.length>100) throw new Error('Names can be up to 100 characters.');
     const power=ctx.powerUserSettings;
     if (!power) throw new Error('Persona settings are unavailable.');
     const position=Number(values.position),depth=Number(values.depth),role=Number(values.role);
     if (![0,2,3,4,9].includes(position)) throw new Error('Choose a description position.');
     if (!Number.isInteger(depth) || depth<0 || depth>9999) throw new Error('Depth must be a whole number from 0 to 9999.');
     if (![0,1,2].includes(role)) throw new Error('Choose a description role.');
-    const canonical=linkedCard(ctx,card.personaAvatar);
-    if(canonical){canonical.name=name;canonical.description=String(values.description || '');if(canonical.data){canonical.data.name=name;canonical.data.description=canonical.description;}}
+    return {name,description:String(values.description || ''),title:String(values.title || '').trim(),lorebook:String(values.lorebook || '').trim(),position,depth,role};
+}
+function applyPersonaProfile(ctx,card,profile,canonical,update){
+    const {name,...fields}=profile,power=ctx.powerUserSettings;
+    if(update){
+        if(canonical.name!==name)invalidateCardLibrary(ctx);
+        Object.assign(canonical,{name,description:fields.description});
+        const {extensions,...data}=update.data;
+        Object.assign(canonical.data ??= {},data);
+        if(extensions?.silly_teyvat){
+            canonical.data.extensions ??= {};
+            Object.assign(canonical.data.extensions.silly_teyvat ??= {},extensions.silly_teyvat);
+        }
+    }
     power.personas ??= {};power.persona_descriptions ??= {};
     power.personas[card.personaAvatar]=name;
-    const descriptor=power.persona_descriptions[card.personaAvatar]={...power.persona_descriptions[card.personaAvatar],description:String(values.description || ''),title:String(values.title || '').trim(),lorebook:String(values.lorebook || '').trim(),position,depth,role};
+    const descriptor=power.persona_descriptions[card.personaAvatar]={...power.persona_descriptions[card.personaAvatar],...fields};
     if (card.personaAvatar===activePersonaAvatar(ctx)) {
         ctx.name1=name;
         for (const [key,field] of Object.entries({description:'persona_description',position:'persona_description_position',depth:'persona_description_depth',role:'persona_description_role',lorebook:'persona_description_lorebook'})) power[field]=descriptor[key];
@@ -101,14 +115,23 @@ export function savePersonaProfile(ctx, card, values) {
     ctx.saveSettingsDebounced?.();
     return descriptor;
 }
+// For the previews and checks: saves a profile without writing the card through SillyTavern, as the
+// persona adapter's saveProfile (createPersonaAdapter below) does in the game.
+export function savePersonaProfile(ctx,card,values){
+    const profile=personaProfile(ctx,card,values),canonical=linkedCard(ctx,card.personaAvatar);
+    const update=canonical?cardUpdate(canonical,profile):null;
+    if(update&&update.name!==canonical.name)keepSpriteFolder(ctx,canonical);
+    return applyPersonaProfile(ctx,card,profile,canonical,update);
+}
 // The native persona is a transport for the same card identity, not a second character with independent
 // appearance or combat settings: it is linked to the card and carries its name and description. Play as does
 // this, and so does choosing the persona in SillyTavern's own persona list.
 export function embodyCard(ctx,avatar,card,{replaceDescription=true}={}){
     const power=ctx.powerUserSettings;if(!power||!avatar||!card)return false;
     power.personas ??= {};power.persona_descriptions ??= {};
-    const description=card.data?.description || card.description || '',before=JSON.stringify([personaLinks(ctx)[avatar],power.personas[avatar],power.persona_descriptions[avatar]?.description]);
-    if(personaLinks(ctx)[avatar]!==card.avatar)linkPersona(ctx,avatar,card.avatar);
+    const description=card.data?.description || card.description || '';
+    const prevLink=personaLinks(ctx)[avatar],prevName=power.personas[avatar],prevDesc=power.persona_descriptions[avatar]?.description;
+    if(prevLink!==card.avatar)linkPersona(ctx,avatar,card.avatar);
     power.personas[avatar]=card.name;
     // A card that has not loaded its long fields yet keeps the persona's description as it is. A persona chosen in
     // SillyTavern's list keeps a description written for it (the Travelers' among them) and only fills an empty one.
@@ -116,7 +139,7 @@ export function embodyCard(ctx,avatar,card,{replaceDescription=true}={}){
     if((description||!card.shallow)&&(replaceDescription||!own))power.persona_descriptions[avatar]={...power.persona_descriptions[avatar],description};
     const prefs=mediaSettings(ctx);
     if(!prefs.personaSprites?.[avatar]){const folder=ctx.extensionSettings.expressionOverrides?.find(x=>x.name===card.avatar.replace(/\.[^.]+$/,''))?.path || card.name;prefs.personaSprites ??= {};prefs.personaSprites[avatar]={enabled:true,folder,expression:'neutral'};}
-    const changed=before!==JSON.stringify([personaLinks(ctx)[avatar],power.personas[avatar],power.persona_descriptions[avatar]?.description]);
+    const changed=prevLink!==personaLinks(ctx)[avatar]||prevName!==power.personas[avatar]||prevDesc!==power.persona_descriptions[avatar]?.description;
     if(changed)ctx.saveSettingsDebounced?.();
     return changed;
 }
@@ -124,7 +147,7 @@ export function embodyCard(ctx,avatar,card,{replaceDescription=true}={}){
 // Returns the card, or null for a persona of the player's own.
 export async function adoptActivePersona(ctx){
     const avatar=activePersonaAvatar(ctx);let card=linkedCard(ctx,avatar);if(!card)return null;
-    const index=ctx.characters.indexOf(card);
+    const index=cardPosition(ctx,card.avatar);
     if(card.shallow&&index>=0){try{await ctx.unshallowCharacter?.(index);card=ctx.characters[index] || card;}catch(error){console.warn('[Silly Teyvat] Persona card',error);}}
     if(avatar!==activePersonaAvatar(ctx))return null;
     if(!embodyCard(ctx,avatar,card,{replaceDescription:false}))return card;
@@ -141,17 +164,20 @@ export async function adoptActivePersona(ctx){
 export function createPersonaAdapter(getContext) {
     return {
         async saveProfile(card,values) {
-            const ctx=getContext(),canonical=linkedCard(ctx,card.personaAvatar);
-            // Save the canonical card first; a failed write leaves the persona untouched.
-            if(canonical){
-                const response=await fetch('/api/characters/merge-attributes',{method:'POST',headers:ctx.getRequestHeaders(),body:JSON.stringify({avatar:canonical.avatar,name:values.name.trim(),description:String(values.description || ''),data:{name:values.name.trim(),description:String(values.description || '')}})});
-                if(!response.ok)throw new Error(`Character profile could not be saved (${response.status}).`);
+            const ctx=getContext(),profile=personaProfile(ctx,card,values);
+            let canonical=linkedCard(ctx,card.personaAvatar);
+            if(canonical?.shallow&&ctx.unshallowCharacter){
+                await ctx.unshallowCharacter(cardPosition(ctx,canonical.avatar));
+                canonical=cardByAvatar(ctx,canonical.avatar);
+                if(!canonical||canonical.shallow)throw new Error('The linked character could not be loaded.');
             }
-            savePersonaProfile(ctx,card,values);
+            // Save the canonical card first; a failed write leaves the persona untouched.
+            const update=canonical?await writeCardFields(ctx,canonical,profile):null;
+            applyPersonaProfile(ctx,card,profile,canonical,update);
             if (nativePersonas) {
                 if (card.personaAvatar===activePersonaAvatar(getContext())) {
                     const {setUserName}=await import('/script.js');
-                    setUserName(values.name.trim(),{toastPersonaNameChange:false});nativePersonas.setPersonaDescription();
+                    setUserName(profile.name,{toastPersonaNameChange:false});nativePersonas.setPersonaDescription();
                 }
                 await nativePersonas.getUserAvatars();
             }
@@ -161,6 +187,10 @@ export function createPersonaAdapter(getContext) {
         async takeOver(card) {
             const ctx=getContext(),power=ctx.powerUserSettings;
             if (!power) throw new Error('Persona settings are unavailable.');
+            if (card?.shallow && ctx.unshallowCharacter) {
+                const index=cardPosition(ctx,card.avatar);
+                if (index>=0) { try { await ctx.unshallowCharacter(index); card=cardByAvatar(getContext(),card.avatar) || card; } catch (error) { console.warn('[Silly Teyvat] Takeover card', error); } }
+            }
             power.personas ??= {};power.persona_descriptions ??= {};
             let avatar=linkedPersonaAvatars(ctx,card.avatar).find(a=>Object.hasOwn(power.personas,a));
             if (!avatar) {
@@ -170,11 +200,8 @@ export function createPersonaAdapter(getContext) {
                 const form=new FormData();form.append('overwrite_name',avatar);form.append('avatar',new File([await image.blob()],avatar,{type:'image/png'}));
                 const upload=await fetch('/api/avatars/upload',{method:'POST',headers:ctx.getRequestHeaders({omitContentType:true}),body:form});
                 if (!upload.ok) throw new Error(`Could not create the persona (${upload.status}).`);
-                power.personas[avatar]=card.name;
-                power.persona_descriptions[avatar]={description:card.data?.description || card.description || '',title:'',lorebook:card.data?.extensions?.world || '',position:0,depth:2,role:0};
-                linkPersona(ctx,avatar,card.avatar);
-                const folder=ctx.extensionSettings.expressionOverrides?.find(x=>x.name===card.avatar.replace(/\.[^.]+$/,''))?.path || card.name;
-                const prefs=mediaSettings(ctx);prefs.personaSprites ??= {};prefs.personaSprites[avatar]={enabled:true,folder,expression:'neutral'};
+                if((await upload.json()).path!==avatar)throw new Error('The server returned an unexpected persona name.');
+                power.persona_descriptions[avatar]={description:'',title:'',lorebook:card.data?.extensions?.world || '',position:0,depth:2,role:0};
             }
             embodyCard(ctx,avatar,card);
             if (ctx.userAvatar!==undefined && !nativePersonas) {ctx.userAvatar=avatar;ctx.name1=card.name;}

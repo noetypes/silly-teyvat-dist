@@ -3,7 +3,8 @@
 // each file last changed. A first install downloads the whole export; an update reads only the
 // changed files from it with byte ranges, falling back to the whole file when the host refuses.
 // Every file is found at the offset and checked against the checksum the release names.
-import {existingFiles,shippedEntry} from './share-package.js';
+import {existingFiles,missingPublishedParts,shippedEntry} from './share-package.js';
+import {cardFileStem,gameNameKey} from './game-character-ownership.js';
 export const RELEASE_FILE='game-data-release.json',FORMAT=1;
 const extensionRoot=new URL('./',import.meta.url),GROUP_BYTES=8<<20;
 const parts=version=>[0,1,2].map(index=>Number.parseInt(String(version).split(/[.+-]/)[index],10) || 0);
@@ -48,35 +49,36 @@ export function updatePlan(release,installed,{complete=false}={}){
     if(!release)return {kind:'none',paths:[],bytes:0};
     const shipped=Object.keys(release.files).filter(shippedEntry);
     if(!installed)return {kind:'install',paths:shipped,bytes:release.bytes};
-    if(compareVersions(installed,release.version)>=0)return complete?{kind:'repair',paths:shipped,bytes:release.bytes}:{kind:'none',paths:[],bytes:0};
+    const order=compareVersions(installed,release.version);
+    if(order>0)return {kind:'none',paths:[],bytes:0};
+    if(order===0)return complete?{kind:'repair',paths:shipped,bytes:release.bytes}:{kind:'none',paths:[],bytes:0};
     const changed=name=>compareVersions(release.files[name]?.since ?? release.parts?.[name]?.since,installed)>0;
     const paths=shipped.filter(name=>name!==release.manifest&&changed(name));
     const parts=Object.keys(release.parts || {}).filter(changed);
     const bytes=[...paths,release.manifest].reduce((sum,name)=>sum+release.files[name].size,0);
-    const plan={kind:'update',paths:[...paths,release.manifest],parts,bytes};
+    const plan={kind:'update',paths:[...paths,release.manifest],parts,manifestChanged:changed(release.manifest),bytes};
     if(complete){const listed=new Set(plan.paths);plan.restore=shipped.filter(name=>!listed.has(name));}
     return plan;
 }
 // The share of the release's characters missing from this server, from the character list alone.
 // Characters the player kept as their own are not the game's to miss.
 export function missingCards(ctx,release,kept=[]){
-    const key=name=>String(name).normalize('NFC').toLowerCase(),have=new Set((ctx.characters || []).map(card=>key(card.avatar))),own=new Set(kept.map(key));
-    const cards=Object.keys(release?.files || {}).filter(name=>name.startsWith('cards/')&&!own.has(key(name.slice(6))));
-    return cards.length?cards.filter(name=>!have.has(key(name.slice(6)))).length/cards.length:0;
+    const have=new Set((ctx.characters || []).map(card=>gameNameKey(card.avatar))),own=new Set(kept.map(gameNameKey));
+    const cards=Object.keys(release?.files || {}).filter(name=>name.startsWith('cards/')&&!own.has(gameNameKey(name.slice(6))));
+    return cards.length?cards.filter(name=>!have.has(gameNameKey(name.slice(6)))).length/cards.length:0;
 }
-const stem=name=>name.replace(/\.[^.]+$/,'');
 // A character's files in the release: its card and every sprite in the folder named after it.
 export function characterPaths(release,avatar){
-    const card=`cards/${avatar}`.toLowerCase(),root=`sprites/${stem(avatar)}/`.toLowerCase();
-    return Object.keys(release.files).filter(name=>{const lower=name.toLowerCase();return lower===card||lower.startsWith(root);});
+    const card=gameNameKey(`cards/${avatar}`),root=gameNameKey(`sprites/${cardFileStem(avatar)}/`);
+    return Object.keys(release.files).filter(name=>{const key=gameNameKey(name);return key===card||key.startsWith(root);});
 }
 // The sprite folders a game character uses: the one named after it and the release's sets inside it.
 export function characterFolders(release,avatar){
     const sets=characterPaths(release,avatar).filter(name=>name.startsWith('sprites/')).map(name=>name.slice(8).split('/').slice(0,-1).join('/'));
-    return [...new Set([stem(avatar),...sets])];
+    return [...new Set([cardFileStem(avatar),...sets])];
 }
 function finishPlan(release,plan,need,have){
-    const manifest=plan.kind==='install'||need.length||plan.parts?.length?[release.manifest]:[];
+    const manifest=plan.kind==='install'||need.length||plan.parts?.length||plan.missingParts?.length||plan.manifestChanged?[release.manifest]:[];
     const paths=[...need,...manifest];
     return {...plan,paths,need,have,files:need.length+have.length,bytes:paths.reduce((sum,name)=>sum+release.files[name].size,0)};
 }
@@ -116,8 +118,10 @@ async function reach(fetcher,release,options,url=release.url){
     }
 }
 // Reads changed entries straight from the hosted ZIP, in the shape share-package expects of readZip.
+const orderedEntries=(release,paths)=>new Map([...paths].sort((a,b)=>release.files[a].offset-release.files[b].offset)
+    .map(name=>[name,{name,...release.files[name]}]));
 export function rangedArchive(release,paths,{fetcher=fetch,signal}={}){
-    const entries=new Map(paths.map(name=>[name,{name,...release.files[name]}]));
+    const entries=orderedEntries(release,paths);
     return {
         entries,
         async read(entry){
@@ -141,21 +145,38 @@ export function rangedArchive(release,paths,{fetcher=fetch,signal}={}){
 export function chunkedArchive(release,paths,{fetcher=fetch,signal,report=()=>{}}={}){
     // The release JSON is sorted by filename, while the ZIP groups cards, sprite folders and
     // uploads in export order. Physical order prevents repeatedly downloading evicted parts.
-    const ordered=[...paths].sort((a,b)=>release.files[a].offset-release.files[b].offset);
-    const entries=new Map(ordered.map(name=>[name,{name,...release.files[name]}])),cache=new Map();
+    const entries=orderedEntries(release,paths),cache=new Map(),failed=new Map(),pending=new Map();
     let received=0;
-    async function chunkBlob(chunk){
-        if(cache.has(chunk.url)){
-            const blob=cache.get(chunk.url);cache.delete(chunk.url);cache.set(chunk.url,blob);return blob;
-        }
+    async function fetchChunk(chunk){
         const response=await reach(fetcher,release,{signal},chunk.url);
         if(!response.ok)throw new Error(`The game data host answered ${response.status}.`);
         const blob=await response.blob();
         if(blob.size!==chunk.size||await sha256(blob)!==chunk.sha256)throw new Error('A game data download part did not match the published checksum. Try again later.');
+        return blob;
+    }
+    async function loadChunk(chunk){
+        let blob;
+        try{blob=await fetchChunk(chunk);}catch(error){
+            if(error?.name==='AbortError')throw error;
+            signal?.throwIfAborted();
+            try{blob=await fetchChunk(chunk);}catch(retryError){
+                if(retryError?.name!=='AbortError'&&!signal?.aborted)failed.set(chunk.url,retryError);
+                throw retryError;
+            }
+        }
         received+=blob.size;report(Math.min(received,release.bytes),release.bytes);
         cache.set(chunk.url,blob);
         while(cache.size>2)cache.delete(cache.keys().next().value);
         return blob;
+    }
+    function chunkBlob(chunk){
+        const {url}=chunk;
+        if(cache.has(url)){
+            const blob=cache.get(url);cache.delete(url);cache.set(url,blob);return blob;
+        }
+        if(failed.has(url))throw failed.get(url);
+        if(!pending.has(url))pending.set(url,loadChunk(chunk).finally(()=>pending.delete(url)));
+        return pending.get(url);
     }
     return {entries,async read(entry){
         const blobs=[],end=entry.offset+entry.size;
@@ -185,7 +206,7 @@ export async function downloadRelease(release,{fetcher=fetch,report=()=>{},signa
             if(grouped>=GROUP_BYTES){groups.push(new Blob(group));group=[];grouped=0;}
         }
         const blob=new Blob([...groups,...group]);
-        if(chunkBytes!==chunk.size)throw new Error(`The game data download was ${formatBytes(received)} instead of ${formatBytes(release.bytes)}. Try again later.`);
+        if(chunkBytes!==chunk.size)throw new Error(`${release.chunks?'A game data download part':'The game data download'} was ${formatBytes(chunkBytes)} instead of ${formatBytes(chunk.size)}. Try again later.`);
         if(chunk.sha256&&await sha256(blob)!==chunk.sha256)throw new Error('A game data download part did not match the published checksum. Try again later.');
         blobs.push(blob);
     }
@@ -196,6 +217,42 @@ export async function downloadRelease(release,{fetcher=fetch,report=()=>{},signa
     return {entries,read:async entry=>verified(release,entry.name,archive.slice(entry.offset,entry.offset+entry.size))};
 }
 
+// Switch readers at the first refused range, including when one occurs after installing some files.
+// Keeping the same import in progress avoids replaying server writes or applying the manifest twice.
+export async function releaseArchive(release,plan,options={},onFallback=()=>{}){
+    const full=async()=>{
+        if(release.chunks)return chunkedArchive(release,plan.paths,options);
+        const archive=await downloadRelease(release,options);
+        return {...archive,entries:orderedEntries(release,plan.paths)};
+    };
+    if(wholeDownload(release,plan))return full();
+    // Allow one retry after a whole-archive failure. Cache a second failure for the remaining files.
+    const ranged=rangedArchive(release,plan.paths,options);let refused=false,fallback,attempts=0;
+    return {entries:ranged.entries,async read(entry){
+        if(!refused)try{return await ranged.read(entry);}
+        catch(error){if(!(error instanceof RangeUnsupported))throw error;onFallback(error);refused=true;}
+        if(!fallback){attempts++;fallback=full();}
+        const pending=fallback;
+        let archive;
+        try{archive=await pending;}catch(error){if(fallback===pending&&attempts<2&&!options.signal?.aborted)fallback=undefined;throw error;}
+        return archive.read(entry);
+    }};
+}
+
+// 1.87.0 accidentally shipped this test override. 1.87.1 removed it from the defaults,
+// but earlier updaters already marked that release installed without applying the change.
+export function repairPublishedSettings(prefs,version){
+    const installed=prefs.gameData;
+    if(!installed?.version||installed.fischlGiftRepaired||compareVersions(installed.version,'1.87.0')<0||compareVersions(version,'1.87.1')<0)return false;
+    const gifts=prefs.giftTrust?.['Fischl.png'];
+    if(gifts?.['sweet-madame']===2&&!installed.kept?.some(avatar=>gameNameKey(avatar)==='fischl.png')){
+        delete gifts['sweet-madame'];
+        if(!Object.keys(gifts).length)delete prefs.giftTrust['Fischl.png'];
+    }
+    installed.fischlGiftRepaired=true;
+    return true;
+}
+
 // Where SillyTavern serves each kind of packaged file, so this player's copy can be compared.
 export function localUrl(path){
     const slash=path.indexOf('/'),kind=path.slice(0,slash),name=path.slice(slash+1).split('/').map(encodeURIComponent).join('/');
@@ -204,7 +261,8 @@ export function localUrl(path){
 async function sameFile(release,path,{fetcher,signal}){
     const url=localUrl(path);if(!url)return false;
     const response=await fetcher(url,{cache:'no-store',signal}).catch(error=>{if(error?.name==='AbortError')throw error;return null;});
-    if(!response?.ok||Number(response.headers?.get?.('content-length') ?? release.files[path].size)!==release.files[path].size){await response?.body?.cancel?.();return false;}
+    const encoding=response?.headers?.get?.('content-encoding'),length=encoding&&encoding!=='identity'?null:response?.headers?.get?.('content-length');
+    if(!response?.ok||(length!=null&&length!==''&&Number(length)!==release.files[path].size)){await response?.body?.cancel?.();return false;}
     try{await verified(release,path,await response.blob());return true;}catch{return false;}
 }
 // Narrows a plan to what this server lacks. A first install or a repair keeps whatever is already
@@ -226,8 +284,13 @@ export async function localPlan(release,plan,{present,fetcher=fetch,signal,repor
 }
 export async function checkLocal(ctx,release,plan,options={}){
     if(plan.kind==='none')return localPlan(release,plan,options);
-    const present=await existingFiles(ctx,[...plan.paths,...(plan.restore || [])].filter(name=>name!==release.manifest),{signal:options.signal});
-    return localPlan(release,plan,{...options,present});
+    const {signal}=options,paths=[...plan.paths,...(plan.restore || [])].filter(name=>name!==release.manifest);
+    const checkParts=plan.kind==='repair'||Boolean(plan.restore);
+    const [present,missingParts]=await Promise.all([
+        existingFiles(ctx,paths,{signal}),
+        checkParts?missingPublishedParts(ctx,Object.keys(release.parts || {}),{signal}):[],
+    ]);
+    return localPlan(release,{...plan,missingParts},{...options,present});
 }
 // A first install that needs most of the export is faster as one download than as many ranges.
 export const wholeDownload=(release,plan)=>plan.kind!=='update'&&plan.bytes>release.bytes*.6;

@@ -1,12 +1,12 @@
-import {activeGroup} from './party.js';
 import {isEnemy} from './character-properties.js';
 import {newLocalId} from './local-id.js';
-import {syncPromptOrder} from './prompt-order.js';
+import {generationPrompt,syncPromptOrder} from './prompt-order.js';
 import {mediaSettings,localMediaPath} from './media-store.js';
 import {backgroundRegions,travelState,saveTravel} from './backgrounds.js';
 import {pageSignature} from './page-sprites.js';
-import {residentsAt} from './location-cast.js';
-import {recordTravel} from './travel-history.js';
+import {locationResidentsIndex} from './location-encounters.js';
+import {openingCharacter,leaveOpeningScene} from './opening-scene.js';
+import {partyAvatars,recordTravel} from './travel-history.js';
 import {promptText,renderPrompt} from './prompt-templates.js';
 import {abyssAvatar} from './twin-roles.js';
 import {leaveDefeatedGuildStaff,isGuildLocation} from './guild.js';
@@ -44,24 +44,31 @@ export function worldScalePrompt(ctx){
     const points=mediaSettings(ctx).worldPromptAllRegions?all:all.filter(item=>item.region.id===scope);if(!all.length)return '';
     const current=activeWorldLocation(ctx),scale=worldScale(ctx),speed=walkingSpeed(ctx),state=travelState(ctx);
     const region=backgroundRegions(ctx).find(r=>r.id===state.regionId);
-    const party=activeGroup(ctx)?.members || [ctx.characters?.[ctx.characterId]?.avatar].filter(Boolean);
-    const abyss=abyssAvatar(ctx);
+    const companions=partyAvatars(ctx).filter(a=>!isEnemy(ctx,a));
+    const abyss=abyssAvatar(ctx),residentMap=locationResidentsIndex(ctx),scene=ctx.chatMetadata?.silly_teyvat_cast?.encounter;
+    const visibleAt=id=>{
+        const all=residentMap.get(id) || [],opening=openingCharacter(ctx,id);
+        if(opening)return all.filter(c=>c.avatar===opening);
+        if(scene?.locationId!==id)return all;
+        const visible=new Set([...(scene.present || []),...(scene.travellers || [])]);
+        return all.filter(c=>visible.has(c.avatar));
+    };
     const rows=points.flatMap(item=>{
         const distance=mapDistance(current?.point,item.point,scale);
         const minutes=distance==null?null:distance/(speed*1000/60);
-        const residents=residentsAt(ctx,item.location.id).filter(c=>c.avatar!==abyss);
+        const residents=visibleAt(item.location.id).filter(c=>c.avatar!==abyss);
         return [item.location.wilderness?renderPrompt(ctx,'world_wilderness',{location:clean(item.location.label)}):'',
             `- ${clean(item.location.label)} | Region: ${clean(item.region.name)} | ${distance==null?'Distance unknown':`${Math.round(distance)} m; direction ${directionFrom(current.point,item.point)}; baseline walking ${minutes.toFixed(1)} min`} | Coordinates: (${item.point.x.toFixed(1)}, ${item.point.y.toFixed(1)})${item.location.description?` | Description: ${clean(item.location.description)}`:''}${residents.length?` | Linked characters here: ${residents.map(c=>clean(c.name)).join(', ')}`:''}`].filter(Boolean);
     });
     const guildNote=ctx.chatMetadata?.silly_teyvat_cast?.guildStaffReturned&&isGuildLocation(current?.location)?' Katheryne is at the counter again, acting as though the earlier fight never happened; she does not acknowledge or remember it.':'';
     return renderPrompt(ctx,'world',{scale,location:clean(current?.location.label || state.location?.label || 'Unknown'),region:clean(region?.name || 'Unknown'),speed,scope:mediaSettings(ctx).worldPromptAllRegions?'entire world':'current region only',
         guests_note:mediaSettings(ctx).locationEncounters!==false?promptText(ctx,'world_guests'):'',unknown_note:current?'':promptText(ctx,'world_unknown'),
-        party:party.length?`Current party: ${party.filter(a=>!isEnemy(ctx,a)).map(a=>clean(cardByAvatar(ctx,a)?.name || a)).join(', ')}.`:'',waypoints:rows.join('\n')})+guildNote;
+        party:companions.length?`Current party: ${companions.map(a=>clean(cardByAvatar(ctx,a)?.name || a)).join(', ')}.`:'',waypoints:rows.join('\n')})+guildNote;
 }
 export function syncWorldPrompt(ctx,enabled=true){
     const value=enabled?worldScalePrompt(ctx):'';
     // Chat Completion: the text lives in AI Config's prompt order instead of an extension prompt.
-    const injected=syncPromptOrder(ctx,{[WORLD_PROMPT_KEY]:value})?'':value;
+    const injected=syncPromptOrder(ctx,{[WORLD_PROMPT_KEY]:value})?'':generationPrompt(value);
     if(ctx.extensionPrompts?.[WORLD_PROMPT_KEY]?.value===injected)return value;
     // Native SillyTavern IN_CHAT=1, depth=0, scan=false, SYSTEM=0.
     ctx.setExtensionPrompt?.(WORLD_PROMPT_KEY,injected,1,0,false,0);
@@ -70,7 +77,7 @@ export function syncWorldPrompt(ctx,enabled=true){
 export function teleportTo(ctx,locationId,{avatars,record=true,encounter}={}){
     const target=worldWaypoints(ctx).find(w=>w.location.id===locationId);
     if(!target)throw new Error('Choose a waypoint with background artwork.');
-    const state=travelState(ctx),from=structuredClone(state.location);leaveDefeatedGuildStaff(ctx,from,target.location);state.regionId=target.region.id;state.epoch=newLocalId();state.location=structuredClone(target.location);state.entry=structuredClone(target.location);
+    const state=travelState(ctx),from=structuredClone(state.location);leaveOpeningScene(ctx,from,target.location);leaveDefeatedGuildStaff(ctx,from,target.location);state.regionId=target.region.id;state.epoch=newLocalId();state.location=structuredClone(target.location);state.entry=structuredClone(target.location);
     const last=ctx.chat?.at(-1);
     // Teleport takes effect immediately; old dialogue must not classify us back.
     state.manualAt=last?{id:ctx.chat.length-1,swipe:String(last.swipe_id ?? 0),signature:pageSignature(last.mes || '')}:null;

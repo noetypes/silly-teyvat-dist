@@ -1,4 +1,5 @@
 import {activeGroup} from './party.js';
+import {cardPosition} from './card-index.js';
 
 // "New chat" inside a travel party creates another chat of the same native group, and a group's
 // members belong to the group rather than to one chat. That would put every enemy and companion
@@ -12,11 +13,12 @@ export function freshJourneySource(ctx){
     if(!journey?.managed||ctx.chatMetadata?.silly_teyvat_cast?.source||(ctx.chat || []).some(m=>m.is_user))return null;
     return journey.source?.avatar || null;
 }
-export async function openFreshSoloChat(ctx,avatar,{loadScript=()=>import('/script.js')}={}){
-    const id=ctx.characters?.findIndex(c=>c.avatar===avatar);if(id==null||id<0)return false;
+export async function openFreshSoloChat(ctx,avatar,{loadScript=()=>import('/script.js'),isCurrent=()=>true,isEnabled=()=>true}={}){
+    const id=cardPosition(ctx,avatar);if(id<0)return false;
     const script=await loadScript();
+    if(!isCurrent())return false;
     await script.selectCharacterById(id);
-    await script.doNewChat();
+    if(isEnabled())await script.doNewChat();
     return true;
 }
 

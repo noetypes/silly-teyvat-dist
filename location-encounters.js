@@ -1,3 +1,4 @@
+import {noChatOpen} from './party.js';
 import {openingCharacter} from './opening-scene.js';
 import {isEnemy} from './character-properties.js';
 import {wildernessCandidates,wildernessEncounterRate,wildernessLocation,maxEnemies} from './wilderness.js';
@@ -7,16 +8,18 @@ import {playedAvatars} from './persona-link.js';
 import {ABYSS_HOME,abyssAvatar} from './twin-roles.js';
 import {guildBranch,isGuildStaff,isGuildLocation,findKatheryne,guildStaffAbsent} from './guild.js';
 import {companionSide,playingEnemy} from './enemy-persona.js';
-import {cardPosition} from './card-index.js';
+import {cardPosition,hasCard} from './card-index.js';
 
 const MAX_ENCOUNTERED=3;
+// Where characters are in the open chat. With no chat open (SillyTavern's welcome page) everyone is where they live.
+const chatPlacements=ctx=>noChatOpen(ctx)?{}:ctx.chatMetadata?.silly_teyvat_cast?.placements || {};
 // Assigned homes and this chat's travelling placements are separate from the
 // sampled scene. Editing a location always shows its full roster.
 export function locationResidents(ctx,id){
     const homes=new Map();
     for(const location of (mediaSettings(ctx).backgroundRegions || []).flatMap(r=>r.locations))for(const avatar of location.residents || [])homes.set(avatar,location.id);
     const abyss=abyssAvatar(ctx);if(abyss)homes.set(abyss,ABYSS_HOME);
-    for(const [avatar,destination] of Object.entries(ctx.chatMetadata?.silly_teyvat_cast?.placements || {}))homes.set(avatar,destination);
+    for(const [avatar,destination] of Object.entries(chatPlacements(ctx)))homes.set(avatar,destination);
     // A card the player has taken over as their persona never appears as a resident.
     const played=playedAvatars(ctx);
     // Katheryne is at every Guild branch and nowhere else, wherever her card says she lives.
@@ -35,13 +38,23 @@ export function locationResidentsIndex(ctx){
     const locations=(mediaSettings(ctx).backgroundRegions || []).flatMap(r=>r.locations),homes=new Map(),result=new Map();
     for(const location of locations)for(const avatar of location.residents || [])homes.set(avatar,location.id);
     const abyss=abyssAvatar(ctx);if(abyss)homes.set(abyss,ABYSS_HOME);
-    for(const [avatar,destination] of Object.entries(ctx.chatMetadata?.silly_teyvat_cast?.placements || {}))homes.set(avatar,destination);
+    for(const [avatar,destination] of Object.entries(chatPlacements(ctx)))homes.set(avatar,destination);
     const played=playedAvatars(ctx),staff=findKatheryne(ctx)?.avatar,branches=locations.filter(isGuildLocation).map(l=>l.id);
-    for(const card of ctx.characters || []){
-        if(played.has(card.avatar)||isEnemy(ctx,card))continue;
-        for(const id of card.avatar===staff?branches.filter(id=>!guildStaffAbsent(ctx,id)):[homes.get(card.avatar)]){
-            if(!id)continue;if(!result.has(id))result.set(id,[]);result.get(id).push(card);
-        }
+    // Start from the assigned avatars (plus Katheryne) rather than scanning a huge character library.
+    const candidates=[];
+    for(const [avatar,id] of homes){
+        if(!id||avatar===staff||played.has(avatar))continue;
+        const at=cardPosition(ctx,avatar);
+        if(at>=0&&!isEnemy(ctx,ctx.characters[at]))candidates.push([at,ctx.characters[at],[id]]);
+    }
+    if(staff&&!played.has(staff)){
+        const at=cardPosition(ctx,staff);
+        if(at>=0&&!isEnemy(ctx,ctx.characters[at]))candidates.push([at,ctx.characters[at],branches.filter(id=>!guildStaffAbsent(ctx,id))]);
+    }
+    candidates.sort((a,b)=>a[0]-b[0]);
+    for(const [,card,ids] of candidates)for(const id of ids){
+        if(!result.has(id))result.set(id,[]);
+        result.get(id).push(card);
     }
     return result;
 }
@@ -69,7 +82,7 @@ export function rollLocationEncounter(ctx,locationId,travellers=[],{random=Math.
     if(kind==='open'||bypass)return scene;
     const left=ctx.chatMetadata?.silly_teyvat_cast?.leftBehind || {},residents=prefs.locationEncounters===false?[]:locationResidents(ctx,locationId).filter(c=>!party.has(c.avatar));
     const stays=c=>isFavorite(c)||isGuildStaff(ctx,c.avatar)||residents.length<=MAX_ENCOUNTERED&&left[c.avatar]===locationId;
-    const leftEnemies=playingEnemy(ctx)?(ctx.characters || []).filter(c=>isEnemy(ctx,c)&&companionSide(ctx,c.avatar)&&left[c.avatar]===locationId&&!party.has(c.avatar)).map(c=>c.avatar):[];
+    const leftEnemies=playingEnemy(ctx)?Object.entries(left).filter(([avatar,home])=>home===locationId&&hasCard(ctx,avatar)&&isEnemy(ctx,avatar)&&companionSide(ctx,avatar)&&!party.has(avatar)).map(([avatar])=>avatar):[];
     const others=residents.filter(c=>!stays(c)).map(c=>c.avatar),pool=[...new Set([...wildernessCandidates(ctx,locationId,kind),...leftEnemies])].filter(a=>!party.has(a));
     scene.present=residents.filter(stays).map(c=>c.avatar);
     if(!scene.present.length&&others.length)scene.present.push(takeRandom(others,random));

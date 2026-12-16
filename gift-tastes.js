@@ -3,10 +3,12 @@
 import {tastesOf} from './character-tastes.js';
 import {ITEMS} from './battle-items.js';
 import {characterProperties,ELEMENTS} from './character-properties.js';
-import {defaultKit,hasBundledKit,WEAPONS} from './combat-kits.js';
+import {defaultKit,hasBundledKit,kitOverrideFor,WEAPONS} from './combat-kits.js';
 import {mediaSettings} from './media-store.js';
 import {baseName} from './card-name.js';
+import {bundledCharacterName} from './game-character-ownership.js';
 import {TRUST_MAX} from './relationship-trust.js';
+import {cardByName} from './card-index.js';
 
 // Opposites for gift gameplay; other off-element dice and summons remain neutral.
 const OPPOSING={Pyro:['Hydro','Cryo'],Hydro:['Pyro'],Cryo:['Pyro'],Electro:['Cryo'],Dendro:['Pyro'],Anemo:['Geo'],Geo:['Anemo']};
@@ -24,29 +26,39 @@ function giftElement(id,item){
 // up to +1 for the character's favourite (see character-tastes.js). Likes worked out from element and
 // weapon give +0.3 for a 3★ card, +0.4 for 4★ and +0.6 for 5★. The Gifts menu in
 // Character Customization can set any card's change for one character, from -TRUST_MAX to +TRUST_MAX.
-export const GIFT_CHANGE={liked:.5,disliked:-.5,neutral:.1};
+// A card nobody feels strongly about. Anything set above it counts as liked, anything below zero as disliked.
+export const GIFT_CHANGE={neutral:.1};
 const INFERRED={liked:{1:.3,2:.4,3:.6},disliked:-.3};
 const tenth=n=>Math.round(n*10)/10;
 export const cleanGiftChange=value=>{const n=Number(value);return value===null||value===''||!Number.isFinite(n)?null:Math.max(-TRUST_MAX,Math.min(TRUST_MAX,tenth(n)));};
 const verdictOfChange=change=>change>GIFT_CHANGE.neutral?'liked':change<0?'disliked':'neutral';
-const resolve=(ctx,card)=>typeof card==='string'?ctx?.characters?.find(c=>c.name===card) || {name:card}:card;
+const resolve=(ctx,card)=>typeof card==='string'?cardByName(ctx,card) || {name:card}:card;
 // Only cards that exist and only numbers survive, so an imported settings file cannot add anything else.
 export function giftTrustOverrides(ctx,card){
     const saved=ctx&&card?.avatar?mediaSettings(ctx).giftTrust?.[card.avatar]:null,out={};
     for(const [id,value] of Object.entries(saved && typeof saved==='object'?saved:{})){const change=cleanGiftChange(value);if(ITEMS[id]&&change!==null)out[id]=change;}
     return out;
 }
+// Precomputed base tastes for one character, for bulk lookups (such as the Gifts drawer).
+export function giftBaseTastes(ctx,card){
+    const tastes=baseTastes(ctx,resolve(ctx,card));
+    const likes=new Set(tastes?.likes),dislikes=new Set(tastes?.dislikes),written=tastes?.change;
+    const verdict=id=>likes.has(id)?'liked':dislikes.has(id)?'disliked':'neutral';
+    const change=id=>{
+        const w=written?.[id];
+        if(Number.isFinite(w))return w;
+        const v=verdict(id);
+        return v==='liked'?INFERRED.liked[ITEMS[id]?.rarity] ?? INFERRED.liked[1]:v==='disliked'?INFERRED.disliked:GIFT_CHANGE.neutral;
+    };
+    return {verdict,change};
+}
 // Tastes as written and worked out from element and weapon, before any change set in the Gifts menu.
 export function defaultGiftVerdict(ctx,card,id){
-    const tastes=baseTastes(ctx,resolve(ctx,card));
-    return tastes?.likes.includes(id)?'liked':tastes?.dislikes.includes(id)?'disliked':'neutral';
+    return giftBaseTastes(ctx,card).verdict(id);
 }
 // The change a card gives before anything set in the Gifts menu.
 export function defaultGiftChange(ctx,card,id){
-    const tastes=baseTastes(ctx,resolve(ctx,card)),written=tastes?.change?.[id];
-    if(Number.isFinite(written))return written;
-    const verdict=tastes?.likes.includes(id)?'liked':tastes?.dislikes.includes(id)?'disliked':'neutral';
-    return verdict==='liked'?INFERRED.liked[ITEMS[id]?.rarity] ?? INFERRED.liked[1]:verdict==='disliked'?INFERRED.disliked:GIFT_CHANGE.neutral;
+    return giftBaseTastes(ctx,card).change(id);
 }
 export function giftChange(ctx,card,id){
     card=resolve(ctx,card);
@@ -77,11 +89,13 @@ export function giftTastes(ctx,card){
 }
 function baseTastes(ctx,card){
     if(!card)return null;
-    const base=tastesOf(baseName(card)),likes=new Set(base?.likes),dislikes=new Set(base?.dislikes);
+    // Catalog lookups by name are also used without a card in the library.
+    const known=card.avatar?bundledCharacterName(ctx,card):baseName(card);
+    const base=tastesOf(known),likes=new Set(base?.likes),dislikes=new Set(base?.dislikes);
     const element=ctx?characterProperties(ctx,card).element:'None';
-    const saved=ctx&&card.avatar?mediaSettings(ctx).combatKits?.[card.avatar]:null;
+    const saved=ctx&&card.avatar?kitOverrideFor(ctx,card.avatar,known,element):null;
     // Unknown characters do not inherit the generic fallback's sword preference.
-    const weapon=WEAPONS.includes(saved?.weapon)?saved.weapon:hasBundledKit(baseName(card))?defaultKit(baseName(card),{element}).weapon:null;
+    const weapon=WEAPONS.includes(saved?.weapon)?saved.weapon:hasBundledKit(known)?defaultKit(known,{element}).weapon:null;
     for(const [id,item] of Object.entries(ITEMS)){
         if(likes.has(id)||dislikes.has(id))continue;
         if(item.kind==='weapon'&&weapon){

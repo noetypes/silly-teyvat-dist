@@ -29,8 +29,20 @@ export function seedWorldLocations(ctx,catalog,availableMusic=[]){
     }
     if(prefs.starterLocationsVersion){
         // A scenery refresh must not restore deleted places or overwrite user artwork.
+        const existing=new Map();
+        for(const r of regions)for(const l of r.locations)if(!existing.has(l.id))existing.set(l.id,l);
+        // Move only the original bundled positions. User-dragged points and deleted locations stay untouched.
+        const coordinateFixes={
+            'wilderness-port-ormos':{before:7,x:-2512.8,y:3196.6,clearPointSource:true},
+            'wilderness-lumidouce-harbor':{before:8,x:-3622.1,y:-1181.9},
+            'starter-fortress-of-meropide':{before:8,x:-5412,y:-2340},
+            'wilderness-foggy-forest-path':{before:9,x:-4215.5,y:-1366},
+            'wilderness-fane-of-ashvattha':{before:9,x:-4320,y:3120},
+            'wilderness-fort-charybdis-ruins':{before:9,x:-3834.5,y:-316},
+            'wild-liyue-lumberpick-valley':{before:10,x:-2518,y:2993},
+        };
         for(const record of catalog.locations){
-            const location=regions.flatMap(r=>r.locations).find(l=>l.id===record.id);
+            const location=existing.get(record.id);
             const bundledPath=new URL(`assets/world-locations/${record.asset}`,import.meta.url).pathname;
             if(!location){
                 // Add only places introduced after this user's catalog version.
@@ -39,49 +51,14 @@ export function seedWorldLocations(ctx,catalog,availableMusic=[]){
                 let region=regions.find(r=>r.name.toLowerCase()===record.region.toLowerCase());
                 if(!region){region={id:`starter-region-${record.region.toLowerCase().replace(/[^a-z0-9]+/g,'-')}`,name:record.region,locations:[]};regions.push(region);}
                 if(region.locations.some(l=>l.label.toLowerCase()===record.label.toLowerCase()))continue;
-                const {asset,region:regionName,imageURL,dimensions,...entry}=structuredClone(record);entry.path=bundledPath;entry.blank=false;entry.residents=[];region.locations.push(entry);added++;continue;
+                const {asset,region:regionName,imageURL,dimensions,...entry}=structuredClone(record);entry.path=bundledPath;entry.blank=false;entry.residents=[];region.locations.push(entry);existing.set(entry.id,entry);added++;continue;
             }
-            // Correct the old Port Ormos pin only if its coordinates are untouched.
-            // Deleted locations and positions moved by the user must stay that way.
-            if(prefs.starterLocationsVersion<7&&record.id==='wilderness-port-ormos'&&location.waypoint?.mapId==='teyvat'&&location.waypoint.x===-2512.8&&location.waypoint.y===3196.6){
+            const fix=coordinateFixes[record.id];
+            if(fix&&prefs.starterLocationsVersion<fix.before&&location.waypoint?.mapId==='teyvat'&&location.waypoint.x===fix.x&&location.waypoint.y===fix.y){
                 location.waypoint=structuredClone(record.waypoint);
                 location.coordinateMethod=record.coordinateMethod;
                 location.coordinateSource=record.coordinateSource;
-                delete location.pointSource;
-            }
-            // Move only the original bundled positions. User-dragged points and
-            // deleted locations are deliberately left untouched.
-            const oldCoordinates={
-                'wilderness-lumidouce-harbor':[-3622.1,-1181.9],
-                'starter-fortress-of-meropide':[-5412,-2340],
-            }[record.id];
-            if(prefs.starterLocationsVersion<8&&oldCoordinates&&location.waypoint?.mapId==='teyvat'&&location.waypoint.x===oldCoordinates[0]&&location.waypoint.y===oldCoordinates[1]){
-                location.waypoint=structuredClone(record.waypoint);
-                location.coordinateMethod=record.coordinateMethod;
-                location.coordinateSource=record.coordinateSource;
-                location.pointSource=record.pointSource;
-            }
-            if(prefs.starterLocationsVersion<9&&record.id==='wilderness-foggy-forest-path'&&location.waypoint?.mapId==='teyvat'&&location.waypoint.x===-4215.5&&location.waypoint.y===-1366){
-                location.waypoint=structuredClone(record.waypoint);
-                location.coordinateMethod=record.coordinateMethod;
-                location.coordinateSource=record.coordinateSource;
-                location.pointSource=record.pointSource;
-            }
-            const oldVersion8Coordinates={
-                'wilderness-fane-of-ashvattha':[-4320,3120],
-                'wilderness-fort-charybdis-ruins':[-3834.5,-316],
-            }[record.id];
-            if(prefs.starterLocationsVersion<9&&oldVersion8Coordinates&&location.waypoint?.mapId==='teyvat'&&location.waypoint.x===oldVersion8Coordinates[0]&&location.waypoint.y===oldVersion8Coordinates[1]){
-                location.waypoint=structuredClone(record.waypoint);
-                location.coordinateMethod=record.coordinateMethod;
-                location.coordinateSource=record.coordinateSource;
-                location.pointSource=record.pointSource;
-            }
-            if(prefs.starterLocationsVersion<10&&record.id==='wild-liyue-lumberpick-valley'&&location.waypoint?.mapId==='teyvat'&&location.waypoint.x===-2518&&location.waypoint.y===2993){
-                location.waypoint=structuredClone(record.waypoint);
-                location.coordinateMethod=record.coordinateMethod;
-                location.coordinateSource=record.coordinateSource;
-                location.pointSource=record.pointSource;
+                if(fix.clearPointSource)delete location.pointSource;else location.pointSource=record.pointSource;
             }
             // Fill in music for version 8 additions that had no default yet.
             // An explicit empty playlist is a user choice and stays empty.
@@ -147,18 +124,20 @@ async function mapLimit(list,limit,fn){
     await Promise.all(Array.from({length:Math.min(limit,list.length)},async()=>{while(next<list.length){const i=next++;out[i]=await fn(list[i]);}}));
     return out;
 }
-export async function loadStarterLocations(ctx){
+export async function loadStarterLocations(ctx,isCurrent=()=>true){
     if(mediaSettings(ctx).starterLocationsVersion>=starterCatalogVersion)return 0;
     const response=await fetch(new URL('assets/world-locations/catalog.json',import.meta.url));
     if(!response.ok)throw new Error('Starter location catalog could not be loaded. Your existing map is unchanged.');
     const catalog=await response.json();
+    if(!isCurrent())return 0;
     const candidates=(catalog.defaultMusicLibrary || []).filter(track=>/^music-game-[0-9a-f]{20}$/.test(track?.id || '')&&/^\/user\/files\/[a-z0-9-]+\.m4a$/.test(track?.path || ''));
     // About two hundred tracks: asked a few at a time, so a phone hosting SillyTavern is not hit by all of them at once.
     const available=await mapLimit(candidates,6,async track=>{
+        if(!isCurrent())return null;
         try{
             const res=await fetch(track.path,{method:'HEAD'});
             return res.ok&&!res.redirected&&/^audio\//i.test(res.headers.get('content-type') || '')?track:null;
         }catch{return null;}
     });
-    return seedWorldLocations(ctx,catalog,available.filter(Boolean));
+    return isCurrent()?seedWorldLocations(ctx,catalog,available.filter(Boolean)):0;
 }

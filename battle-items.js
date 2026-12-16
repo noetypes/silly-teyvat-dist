@@ -6,6 +6,7 @@ import {isTcgBoss} from './boss-kits.js';
 import {defaultKitHp} from './combat-kits.js';
 import {TCG_CARDS} from './battle-cards.js';
 export const ITEMS={
+    __proto__:null,
     'sweet-madame':{name:'Sweet Madame',kind:'food',cost:0,target:'ally',rarity:1,text:'Heals 4 HP.',effects:[{type:'heal',amount:4}]},
     'hash-brown':{name:'Mondstadt Hash Brown',kind:'food',cost:1,target:'ally',rarity:1,text:'Heals 8 HP.',effects:[{type:'heal',amount:8}]},
     'mushroom-pizza':{name:'Mushroom Pizza',kind:'food',cost:1,target:'ally',rarity:2,text:'Heals 3 HP, then 3 more at the end of the next two rounds.',effects:[{type:'heal',amount:3},{type:'buff',stat:'regen',amount:3,rounds:2}]},
@@ -75,7 +76,7 @@ export const STARTER_BAG={
 export const itemArt=id=>new URL(`./assets/tcg/items/${id}.webp`,import.meta.url).href;
 // Every card a battle can hold: the bag's cards and the ones skills create (tcg-special-kits.js). Created cards
 // are not in ITEMS, so they never drop, sit in no Starter deck and never reach the bag.
-export const CARD_DEFS={...ITEMS,...GENERATED_CARDS};
+export const CARD_DEFS={__proto__:null,...ITEMS,...GENERATED_CARDS};
 const WOVEN={Pyro:'woven-flames',Hydro:'woven-waters',Anemo:'woven-winds',Electro:'woven-thunder',Dendro:'woven-weeds',Cryo:'woven-ice',Geo:'woven-stone'};
 export const bagCount=bag=>Object.values(bag || {}).reduce((n,c)=>n+c,0);
 // How strong an enemy is, from its base health: live health also scales with the party and the difficulty.
@@ -87,7 +88,7 @@ export const ENEMY_TIERS=[
 ];
 export const WEAK_TIER=0,STANDARD_TIER=1,TOUGH_TIER=2,BOSS_TIER=3;
 export function enemyTier(enemy){
-    const name=enemy.card || enemy.name;
+    const name=enemy.card ?? enemy.name;
     if(isTcgBoss(name)||/^kath[ae]r[iy]ne$/i.test(String(name || '').trim()))return BOSS_TIER;
     const hp=defaultKitHp(name,true) ?? enemy.maxHp;
     return hp<=30?WEAK_TIER:hp<45?STANDARD_TIER:TOUGH_TIER;
@@ -111,7 +112,7 @@ export function rollBossLoot(defeated,{random=Math.random,pool=everyCard}={}){
     const top=Math.max(0,...pool.map(id=>ITEMS[id]?.rarity || 0)),rare=ofRarity(pool,top),loot=[];
     if(!rare.length)return loot;
     for(const enemy of defeated){
-        if(enemy.bossPaid||!isTcgBoss(enemy.card || enemy.name))continue;
+        if(enemy.bossPaid||!isTcgBoss(enemy.card ?? enemy.name))continue;
         loot.push(pick(rare,random));
         if(WOVEN[enemy.element])loot.push(WOVEN[enemy.element]);
     }
@@ -135,14 +136,3 @@ export function rollLoot(defeated,{random=Math.random,pool=everyCard,size=defeat
 export function addToBag(bag,ids){for(const id of ids)if(ITEMS[id])bag[id]=(bag[id] || 0)+1;return bag;}
 // After a rescue at the Guild the bag is topped up to the journey's starter deck.
 export function restockBag(bag,starter=STARTER_BAG){for(const [id,n] of Object.entries(starter || STARTER_BAG))if(ITEMS[id])bag[id]=Math.max(bag[id] || 0,n);return bag;}
-// Dice cards change the pool during the Action Phase.
-export function applyDiceItem(item,dice,elements,random=Math.random){
-    const faces=['Pyro','Hydro','Anemo','Electro','Dendro','Cryo','Geo','Omni'];
-    if(item.dice==='add')return [...dice,...Array.from({length:item.count || 1},()=>({face:item.element,match:true,added:true}))];
-    return dice.map(d=>{
-        if(d.by)return d;
-        if(item.dice==='omni')return {...d,face:'Omni',match:true};
-        if(item.dice==='reroll'&&d.face!=='Omni'&&!elements.has(d.face)){const face=faces[Math.min(7,Math.floor(random()*8))];return {...d,face,match:face==='Omni'||elements.has(face)};}
-        return d;
-    });
-}

@@ -2,7 +2,7 @@
 
 A Genshin-inspired visual novel and card-battle game inside SillyTavern. Travel Teyvat with a party of characters, talk to them in a story view with sprites, scenes and music, earn their Trust, and fight Genius Invokation-style battles.
 
-**Version 0.50a** is the first public alpha. Expect rough edges.
+Silly Teyvat is in public alpha, which began with version 0.50a. Expect rough edges.
 
 Silly Teyvat is an unofficial fan project and is not affiliated with HoYoverse.
 
@@ -14,11 +14,11 @@ Requires **SillyTavern 1.19.0 or later**, Git, and about **7 GB of free disk spa
    ```text
    https://github.com/noetypes/silly-teyvat-dist
    ```
-2. Reload SillyTavern. Accept **Download** when Silly Teyvat offers its game data (**2.14 GB**). Keep the page open while it downloads and installs, then choose **Reload** when finished.
+2. Reload SillyTavern. Accept **Download** when Silly Teyvat offers its game data (**2.25 GB**). Keep the page open while it downloads and installs, then choose **Reload** when finished.
 3. Connect your own **Chat Completion API** in SillyTavern. No model subscription or API credentials are included.
 4. Choose a persona (Aether and Lumine are included), open a Genshin character card, and start chatting. The Paimon menu opens **Characters**, **Map**, **Inventory** and the other game screens. If the game is off, switch **Silly Teyvat** on in that menu or press **Alt+G**; the **Story view** tile there turns the visual novel pages on and off.
 
-The download includes **275 character cards, 2,484 sprites, 959 uploaded files, the Aether and Lumine personas, two lorebooks, the Teyvat Slate theme and Teyvat Choices**. Map backgrounds, portraits, TCG artwork, dice, fonts and interface assets are included with the extension. Your existing SillyTavern content is kept. If you already have characters of your own with the same names as the game's (your own Klee, say), Silly Teyvat asks first: **Keep mine** leaves yours exactly as they are and skips the game's versions, and **Back up and use the game's** saves your cards and their sprites to a ZIP before installing the game's, so the two are never mixed.
+The download includes **275 character cards, 2,462 sprites, 959 uploaded files, the Aether and Lumine personas, two lorebooks, the Teyvat Slate theme and Teyvat Choices**. Map backgrounds, portraits, TCG artwork, dice, fonts and interface assets are included with the extension. Your existing SillyTavern content is kept. If you already have characters of your own with the same names as the game's (your own Klee, say), Silly Teyvat asks first: **Keep mine** leaves yours exactly as they are and skips the game's versions, and **Back up and use the game's** saves your cards and their sprites to a ZIP before installing the game's, so the two are never mixed.
 
 If you chose **Not now**, open **Extensions → Silly Teyvat → Share → Check for game data**. Interrupted downloads can be retried; files already installed are skipped. Check for game data also finds game characters, sprites and files you have deleted and offers to download them again, and so does starting SillyTavern after most of the game's characters have gone. Update the extension through SillyTavern's extension manager; newer game data is offered automatically when available.
 
@@ -56,7 +56,9 @@ Expressions use SillyTavern's **Character Expressions** classifier settings. Cha
 ### The world map
 
 - A full interactive map of Teyvat with **270 waypoints in eight regions**: Mondstadt, Liyue, Inazuma, Sumeru, Fontaine, Natlan, Nod-Krai and Snezhnaya. Each has its own background and music.
-- **Teleport** to any waypoint, from the map or from the **Teyvat** tab of SillyTavern's Backgrounds menu, which shows every location picture. Travel is recorded in the chat with real distances, and a classifier follows the party when the story moves somewhere within the current region.
+- **Teleport** to any waypoint, from the map or from the **Teyvat** tab of SillyTavern's Backgrounds menu, which shows every location picture. Travel is recorded in the chat with real distances.
+- With no chat open, opening the map starts nothing on its own and shows every character where they live: continue a journey from **Saved journeys**, or choose **Start journey here** on any waypoint. Where one character lives, the journey begins with them, on one of their greetings set at that waypoint; where several do, you choose who to meet; where nobody does, you travel alone.
+- Moving a character with **Add character to location** while no chat is open changes where they live in every journey. During a journey it moves them in that journey only.
 - Characters live at the places they belong to, and you meet some of them when you arrive. Meet one alone at a place their card has a greeting for, and they greet you with it. When you leave, you choose who travels with you. Favourites are always there, and anyone left behind waits for you.
 - Wilderness waypoints have regional enemy pools, and **20 boss arenas** each hold one boss with its own music.
 - Every region has a **Statue of The Seven**, marked with the statue's own map icon (Nod-Krai's is a Statue of the New Moon). Arriving at one restores your party's HP. Arrive with Aether or Lumine in your party, or while playing one of them, to resonate with the region's element. Starfell Lake is a statue too, and the waypoint editor can make any waypoint one.
@@ -90,7 +92,7 @@ Expressions use SillyTavern's **Character Expressions** classifier settings. Cha
 - **Graphics quality** (Settings → Display) is High, Balanced or Low, or **Auto**, which chooses from what the browser reports about your device and says why. Balanced drops the blur behind panels; Low also drops looping glows, Burst splash art and particles and draws at most 30 frames a second.
 - **CG & Audio** has a Main volume and separate volumes for music, voices, CG audio, sound effects and interface sounds.
 - Every prompt the extension sends, including its roleplay writing guides, is editable under **Settings → Prompts**.
-- Scene, location and choice requests can use the main API, a saved Connection Manager profile or WebLLM.
+- Scene classification and Teyvat Choices can use the main API or a saved Connection Manager profile. Scene classification also supports WebLLM.
 - **Share** exports the extension or the game data as ZIP files for other players. API keys and connection profiles are never exported.
 - The interface works on phones in portrait and landscape, with the HYWenHei font bundled.
 

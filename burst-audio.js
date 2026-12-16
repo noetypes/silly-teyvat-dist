@@ -1,10 +1,12 @@
 import {mediaSettings,localMediaPath} from './media-store.js';
 import {createSpriteSoundPlayer} from './scene-media.js';
 import {linkedCard} from './persona-link.js';
-import {personaCard} from './persona-wardrobe.js';
+import {activePersonaAvatar,personaCard} from './persona-wardrobe.js';
 import {characterProperties,ELEMENTS} from './character-properties.js';
 import {volumeLevel} from './audio-levels.js';
 import {cardByAvatar} from './card-index.js';
+import {BUNDLED_PERSONAS} from './bundled-personas.js';
+import {bundledCharacterName,cardFileStem} from './game-character-ownership.js';
 
 let defaults={};
 export const burstAudioReady=fetch(new URL('./assets/burst-audio/index.json',import.meta.url))
@@ -12,7 +14,10 @@ export const burstAudioReady=fetch(new URL('./assets/burst-audio/index.json',imp
 export const burstAudioKey=(ctx,card)=>card?.isPersona?(linkedCard(ctx,card.personaAvatar)?.avatar || card.avatar):card?.avatar;
 export function burstAudioFiles(ctx,card){
     const key=burstAudioKey(ctx,card),overrides=mediaSettings(ctx).burstAudioFiles;
-    return (overrides&&Object.hasOwn(overrides,key)?overrides[key]:defaults[card?.name] || defaults[key?.replace(/\.[^.]+$/,'')] || []).filter(file=>localMediaPath(file.path));
+    if(overrides&&Object.hasOwn(overrides,key))return overrides[key].filter(file=>localMediaPath(file.path));
+    const canonical=card?.isPersona?linkedCard(ctx,card.personaAvatar):card;
+    const known=bundledCharacterName(ctx,canonical)||(!canonical&&card?.isPersona?cardFileStem(BUNDLED_PERSONAS[card.personaAvatar] || ''):'');
+    return (known&&(defaults[known] || defaults[cardFileStem(key)]) || []).filter(file=>localMediaPath(file.path));
 }
 export function setBurstAudioFiles(ctx,card,files){
     const key=burstAudioKey(ctx,card);if(!key)throw new Error('Choose a character first.');
@@ -23,8 +28,9 @@ export function createBurstVoicePlayer({getContext,sound=createSpriteSoundPlayer
     let on=false,identity='',disposed=false;const warned=new Set();
     return {
         sync({enabled}){
-            const ctx=getContext(),next=JSON.stringify([ctx.groupId ?? ctx.characterId,ctx.getCurrentChatId?.() || ctx.chatId || '',personaCard(ctx)?.personaAvatar]);
-            if(identity!==next || !enabled || mediaSettings(ctx).burstAudio===false)sound.stop();
+            const ctx=getContext(),next=`${ctx.groupId ?? ctx.characterId ?? ''}\0${ctx.getCurrentChatId?.() || ctx.chatId || ''}\0${activePersonaAvatar(ctx) || ''}`;
+            const active=Boolean(enabled)&&mediaSettings(ctx).burstAudio!==false;
+            if(identity!==next||(on&&!active))sound.stop();
             identity=next;on=Boolean(enabled);if(!enabled)warned.clear();
         },
         async play(unit){
@@ -50,8 +56,8 @@ export function mountBurstAudioEditor({panel,getContext,getCharacter,adapter,pre
         for(const file of burstAudioFiles(getContext(),card)){
             const row=document.createElement('div');row.className='gi-wardrobe-row';
             const label=document.createElement('span');label.textContent=(file.element?file.element+' · ':'')+file.name;
-            const play=document.createElement('button');play.type='button';play.textContent='Play';play.setAttribute('aria-label','Play '+file.name);play.addEventListener('click',()=>previewAudio([file]).catch(e=>status(e.message)),{signal:abort.signal});
-            const remove=document.createElement('button');remove.type='button';remove.textContent='Unlink';remove.addEventListener('click',()=>{setBurstAudioFiles(getContext(),card,burstAudioFiles(getContext(),card).filter(x=>x!==file));refresh();},{signal:abort.signal});
+            const play=document.createElement('button');play.type='button';play.textContent='Play';play.setAttribute('aria-label','Play '+file.name);play.addEventListener('click',()=>previewAudio([file]).catch(e=>status(e.message)));
+            const remove=document.createElement('button');remove.type='button';remove.textContent='Unlink';remove.addEventListener('click',()=>{setBurstAudioFiles(getContext(),card,burstAudioFiles(getContext(),card).filter(x=>x!==file));refresh();});
             row.append(label,play,remove);list.append(row);
         }
         if(!list.children.length)list.textContent='No burst audio assigned. Upload clips or restore available Japanese defaults.';
@@ -67,7 +73,7 @@ export function mountBurstAudioEditor({panel,getContext,getCharacter,adapter,pre
             const uploaded=[];for(const file of files)uploaded.push({...await adapter.upload(file,'audio'),...(element?{element}:{})});
             if(abort.signal.aborted||token!==revision||burstAudioKey(getContext(),getCharacter())!==key)throw new Error('Character changed during upload. Select that character and add the uploaded files again.');
             setBurstAudioFiles(ctx,card,[...(button.dataset.burst==='replace'?[]:burstAudioFiles(ctx,card)),...uploaded]);input.value='';refresh();status('Burst audio saved.');
-        }catch(error){status(error.message);}finally{busy=false;panel.querySelectorAll('button,input,select').forEach(x=>x.disabled=false);}
+        }catch(error){if(!abort.signal.aborted)status(error.message);}finally{busy=false;if(!abort.signal.aborted)panel.querySelectorAll('button,input,select').forEach(x=>x.disabled=false);}
     },{signal:abort.signal});
     burstAudioReady.then(()=>{if(!abort.signal.aborted&&!busy)refresh();});
     return {refresh,dispose(){abort.abort();}};

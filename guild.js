@@ -1,10 +1,16 @@
 // The Adventurers' Guild and its receptionist. Katheryne stands at the counter of every Guild branch
 // at once, the way a town's healer is waiting in every town: she is met at each branch, never leaves
-// with the party and is never asked to. Imports only the card index, so any module can use it.
+// with the party and is never asked to.
 import {libraryMemo} from './card-index.js';
+import {bundledCharacterName,cardFileStem,gameCardMetadata} from './game-character-ownership.js';
 export const isGuildLocation=location=>location?.guild===true||/adventurers['’]\s+guild/i.test(location?.label || '');
-// Asked about every card on a refresh, so the library is searched once and remembered until it changes.
-export const findKatheryne=ctx=>libraryMemo(ctx,'katheryne',list=>list.find(c=>/^kath[ae]r[iy]ne$/i.test(String(c.name).trim())));
+const katheryneName=name=>/^kath[ae]r[iy]ne$/i.test(String(name).trim());
+export function findKatheryne(ctx){
+    // Cache candidates. Ownership of shallow cards can be confirmed after the first lookup.
+    const candidates=libraryMemo(ctx,'katheryne',list=>list.filter(card=>
+        katheryneName(card.name)||katheryneName(cardFileStem(card.avatar))||katheryneName(gameCardMetadata(card)?.baseName)));
+    return candidates.find(card=>katheryneName(bundledCharacterName(ctx,card)));
+}
 // Guild staff: present at every branch, and stays behind whenever the party moves on.
 export const isGuildStaff=(ctx,avatar)=>Boolean(avatar)&&findKatheryne(ctx)?.avatar===avatar;
 export const guildBranch=(ctx,id)=>isGuildLocation((ctx.extensionSettings?.genshin_dialogue_ui?.backgroundRegions || []).flatMap(r=>r.locations || []).find(l=>l.id===id));
@@ -20,9 +26,10 @@ export function defeatGuildStaff(ctx,avatar){
     const id=ctx.chatMetadata?.silly_teyvat_world?.location?.id;if(!id||!guildBranch(ctx,id))return false;
     const cast=ctx.chatMetadata.silly_teyvat_cast ??= {core:null,managed:[],placements:{}};
     cast.guildStaffDefeatedAt=id;
+    delete cast.guildStaffReturned;
     if(cast.opening?.avatar===avatar)cast.opening.active=false;
     if(cast.encounter?.locationId===id){cast.encounter.present=(cast.encounter.present || []).filter(a=>a!==avatar);cast.encounter.travellers=(cast.encounter.travellers || []).filter(a=>a!==avatar);}
-    cast.core=(cast.core || []).filter(a=>a!==avatar);
+    if(Array.isArray(cast.core))cast.core=cast.core.filter(a=>a!==avatar);
     return true;
 }
 export function leaveDefeatedGuildStaff(ctx,from,to){

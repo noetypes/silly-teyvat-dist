@@ -5,18 +5,19 @@
 import {linkedCard} from './persona-link.js';
 import {isEnemy} from './character-properties.js';
 import {isTcgBoss} from './boss-kits.js';
+import {bundledCharacterName} from './game-character-ownership.js';
 import {activeGroup} from './party.js';
 import {NARRATOR_AVATAR} from './narrator.js';
 import {combatTrigger} from './enemy-actions.js';
 import {promptText,renderPrompt} from './prompt-templates.js';
-import {syncPromptOrder} from './prompt-order.js';
-import {cardByAvatar} from './card-index.js';
+import {generationPrompt,syncPromptOrder} from './prompt-order.js';
+import {cardByAvatar,cardByName} from './card-index.js';
 
 // The enemy card the player is playing, or null.
 export function playedEnemy(ctx){const card=linkedCard(ctx);return card&&isEnemy(ctx,card)?card:null;}
 export const playingEnemy=ctx=>Boolean(playedEnemy(ctx));
 const cardOf=(ctx,avatar)=>cardByAvatar(ctx,avatar);
-export const isBossAvatar=(ctx,avatar)=>isTcgBoss(cardOf(ctx,avatar)?.name);
+export const isBossAvatar=(ctx,avatar)=>isTcgBoss(bundledCharacterName(ctx,cardOf(ctx,avatar)));
 // Which side can travel with the player. Bosses stay at their encounter even when their kind is played.
 export const companionSide=(ctx,avatar)=>playingEnemy(ctx)?isEnemy(ctx,avatar)&&!isBossAvatar(ctx,avatar):!isEnemy(ctx,avatar);
 // Whether this enemy is hostile to the player. Without an enemy persona every enemy is. With one, only bosses
@@ -29,7 +30,7 @@ export function hostileEnemy(ctx,avatar){
 // enemy, apart from the Narrator), so their reply can start a fight the way a hostile enemy's does.
 export function hostileSpeaker(ctx,message){
     if(!playingEnemy(ctx)||!message||message.is_user||message.is_system||message.extra?.type==='narrator')return null;
-    const card=message.original_avatar?cardOf(ctx,message.original_avatar):ctx.characters?.find(c=>c.name===message.name);
+    const card=message.original_avatar?cardOf(ctx,message.original_avatar):cardByName(ctx,message.name);
     return card&&card.avatar!==NARRATOR_AVATAR&&!isEnemy(ctx,card)?card:null;
 }
 // Where an enemy persona's solo journey begins: a random Wilderness waypoint where that enemy appears, or, when
@@ -58,7 +59,7 @@ export function enemyPersonaPrompt(ctx){
         trigger:phrase?renderPrompt(ctx,'enemy_persona_trigger',{phrase}):''});
 }
 export function syncEnemyPersonaPrompt(ctx,on=true){
-    const text=on?enemyPersonaPrompt(ctx):'',injected=syncPromptOrder(ctx,{silly_teyvat_enemy_persona:text})?'':text;
+    const text=on?enemyPersonaPrompt(ctx):'',injected=syncPromptOrder(ctx,{silly_teyvat_enemy_persona:text})?'':generationPrompt(text);
     if(ctx.extensionPrompts?.silly_teyvat_enemy_persona?.value!==injected)ctx.setExtensionPrompt?.('silly_teyvat_enemy_persona',injected,0,0,false,0);
     return text;
 }

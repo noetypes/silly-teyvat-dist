@@ -3,7 +3,7 @@ import {isJourneyGroup} from './journey-library.js';
 import {NARRATOR_NAME,NARRATOR_AVATAR,narratorAvatar} from './narrator.js';
 import {newLocalId} from './local-id.js';
 import {mediaSettings} from './media-store.js';
-import {cardByAvatar} from './card-index.js';
+import {cardByAvatar,cardByName} from './card-index.js';
 // Speaker parts. A reply may voice everyone present in the scene: each part starts with a name and a
 // colon ("Kamisato Ayato: ...", "Narrator: ..."). The reply is saved as one chat message per part, so
 // the name plate, sprites, expressions, Trust and the history all follow the character who is talking.
@@ -45,7 +45,7 @@ export function forgetGroupReply(){releaseGroupReply();expecting=false;}
 // an interrupted generation) is undone, so the player's own group trimming setting is never left off.
 export function repairGroupTrimming(ctx){
     if(held)return false;
-    const prefs=mediaSettings(ctx),power=ctx?.powerUserSettings;
+    const prefs=ctx?.extensionSettings?.genshin_dialogue_ui,power=ctx?.powerUserSettings;
     if(!prefs?.groupTrimmingHeld)return false;
     delete prefs.groupTrimmingHeld;
     if(power)power.disable_group_trimming=false;
@@ -61,33 +61,40 @@ export function sceneSpeakers(ctx,speakerName){
     const group=activeGroup(ctx),cards=(group?group.members.filter(a=>!group.disabled_members?.includes(a)):[ctx.characters?.[ctx.characterId]?.avatar])
         .map(avatar=>cardByAvatar(ctx,avatar)).filter(card=>card&&card.avatar!==NARRATOR_AVATAR);
     const speakers=cards.map(card=>({name:card.name,avatar:card.avatar,kind:'character'}));
-    if(speakerName&&!speakers.some(s=>s.name===speakerName)){const card=ctx.characters?.find(c=>c.name===speakerName);speakers.push({name:speakerName,avatar:card?.avatar,kind:speakerName===NARRATOR_NAME?'narrator':'character'});}
+    if(speakerName&&!speakers.some(s=>s.name===speakerName)){const card=cardByName(ctx,speakerName);speakers.push({name:speakerName,avatar:card?.avatar,kind:speakerName===NARRATOR_NAME?'narrator':'character'});}
     if(!speakers.some(s=>s.name===NARRATOR_NAME))speakers.push({name:NARRATOR_NAME,kind:'narrator'});
     if(ctx.name1&&!speakers.some(s=>s.name===ctx.name1))speakers.push({name:ctx.name1,kind:'player'});
     return speakers;
 }
-function labels(speakers){
-    const map=new Map(),count=new Map();
-    for(const s of speakers)map.set(s.name.toLowerCase(),s);
+const sameSpeaker=(a,b)=>a?.name===b?.name&&a?.avatar===b?.avatar;
+function labels(speakers,speaker){
+    const map=new Map(),exact=new Map(),count=new Map();
+    for(const s of speakers){
+        const label=s.name.toLowerCase();
+        exact.set(label,exact.has(label)?(sameSpeaker(exact.get(label),s)?s:null):s);
+    }
+    for(const [label,s] of exact)if(s)map.set(label,s);
+    map.set(speaker.name.toLowerCase(),speaker);
     for(const s of speakers)for(const part of new Set(s.name.split(/\s+/)))if(part.length>=3&&part!==s.name)count.set(part.toLowerCase(),[...(count.get(part.toLowerCase()) || []),s]);
-    for(const [part,list] of count)if(list.length===1&&!map.has(part))map.set(part,list[0]);
+    for(const [part,list] of count)if(list.length===1&&!exact.has(part)&&!map.has(part))map.set(part,list[0]);
     return map;
 }
 // The reply's parts in order, or null when it has no part for anyone but its own speaker. Unlabeled
 // text before the first name belongs to the speaker. Neighboring parts by one speaker are joined.
 export function replySections(text,speaker,speakers){
-    const source=String(text ?? ''),map=labels(speakers);
+    if(!speaker?.name)return null;
+    const source=String(text ?? ''),map=labels(speakers,speaker);
     if(!map.size)return null;
     const names=[...map.keys()].sort((a,b)=>b.length-a.length).map(escape);
-    const pattern=new RegExp(`(^|\\n)[ \\t]*${WRAP}[\\[(]?(${names.join('|')})[\\])]?${WRAP}[ \\t]*[:：][ \\t]*${WRAP}[ \\t]*`,'giu');
-    const marks=[...source.matchAll(pattern)].map(m=>({index:m.index,end:m.index+m[0].length,who:map.get(m[2].toLowerCase())}));
-    if(!marks.some(m=>m.who.name!==speaker.name))return null;
-    const own=speakers.find(s=>s.name===speaker.name) || speaker,parts=[];
-    const add=(who,body)=>{body=body.trim();if(!body)return;const last=parts.at(-1);if(last?.who.name===who.name)last.text+=`\n\n${body}`;else parts.push({who,text:body});};
-    add(own,source.slice(0,marks[0].index));
+    const pattern=new RegExp(`(^|\\n)[ \\t]*(${WRAP})[\\[(]?(${names.join('|')})[\\])]?(?:\\2[ \\t]*[:：]|[ \\t]*[:：]\\2?)[ \\t]*`,'giu');
+    const marks=[...source.matchAll(pattern)].map(m=>({index:m.index,end:m.index+m[0].length,who:map.get(m[3].toLowerCase())}));
+    if(!marks.some(m=>!sameSpeaker(m.who,speaker)))return null;
+    const parts=[];
+    const add=(who,body)=>{body=body.trim();if(!body)return;const last=parts.at(-1);if(sameSpeaker(last?.who,who))last.text+=`\n\n${body}`;else parts.push({who,text:body});};
+    add(speaker,source.slice(0,marks[0].index));
     marks.forEach((m,i)=>add(m.who,source.slice(m.end,marks[i+1]?.index ?? source.length)));
     // The player's turns are theirs to write. Dropping one can leave two parts by one speaker side by side.
-    const kept=[];for(const part of parts.filter(p=>p.who.kind!=='player')){const last=kept.at(-1);if(last?.who.name===part.who.name)last.text+=`\n\n${part.text}`;else kept.push({...part});}
+    const kept=[];for(const part of parts.filter(p=>p.who.kind!=='player')){const last=kept.at(-1);if(sameSpeaker(last?.who,part.who))last.text+=`\n\n${part.text}`;else kept.push({...part});}
     return kept;
 }
 const thumb=(ctx,avatar)=>ctx.getThumbnailUrl?.('avatar',avatar) || `/characters/${encodeURIComponent(avatar)}`;
@@ -103,41 +110,48 @@ function wear(ctx,message,who){
     }
     (message.extra ??= {}).silly_teyvat_speaker={name:who.name,avatar:who.avatar || '',kind:who.kind};
 }
-const pending=new Map();
+let pending=new WeakMap();
+export function discardSplitReplies(){pending=new WeakMap();}
 // MESSAGE_RECEIVED: the reply keeps its first part. The others are added once it is rendered.
 export function splitReceivedReply(ctx,id,type){
     if(!expecting||!['normal','swipe','regenerate',undefined].includes(type))return false;
     expecting=false;
     const message=ctx?.chat?.[Number(id)];
     if(!message||message.is_user||message.is_system||typeof message.mes!=='string')return false;
-    const speakers=sceneSpeakers(ctx,message.name),speaker=speakers.find(s=>s.name===message.name) || {name:message.name,avatar:message.original_avatar,kind:'character'};
+    const speakers=sceneSpeakers(ctx,message.name);
+    const speaker=(message.original_avatar?speakers.find(s=>s.avatar===message.original_avatar):speakers.find(s=>s.name===message.name))
+        || {name:message.name,avatar:message.original_avatar,kind:message.extra?.type==='narrator'||message.name===NARRATOR_NAME?'narrator':'character'};
     const parts=replySections(message.mes,speaker,speakers);
     if(!parts)return false;
     if(!parts.length){message.mes='';if(Array.isArray(message.swipes)&&message.swipe_id!=null)message.swipes[message.swipe_id]='';return true;}
     const [first,...rest]=parts,split=newLocalId('split');
     message.silly_teyvat_owner ??= {name:message.name,avatar:message.original_avatar || ''};
-    const renamed=first.who.name!==message.name;
+    const renamed=first.who.name!==message.name||Boolean(first.who.avatar&&first.who.avatar!==message.original_avatar);
     wear(ctx,message,first.who);
     message.mes=first.text;
     message.extra.silly_teyvat_split={id:split,part:0};
     if(Array.isArray(message.swipes)&&message.swipe_id!=null)message.swipes[message.swipe_id]=first.text;
     if(Array.isArray(message.swipe_info)&&message.swipe_id!=null&&message.swipe_info[message.swipe_id])message.swipe_info[message.swipe_id].extra=structuredClone(message.extra);
-    pending.set(Number(id),{renamed,rest,split});
+    pending.set(message,{renamed,rest,split});
     return true;
 }
 function rerender(ctx,id,message){
-    document.querySelector(`#chat .mes[mesid="${id}"]`)?.remove();
-    ctx.addOneMessage?.(message,{forceId:id,scroll:false});
+    // SillyTavern's swipe renderer updates the existing node, including its
+    // speaker and portrait. Re-appending it would move it past later messages.
+    ctx.addOneMessage?.(message,{type:'swipe',forceId:id,scroll:false});
 }
 // CHARACTER_MESSAGE_RENDERED: the first part shows its own speaker, and every other part becomes its own message.
-export async function finishSplitReply(ctx,id){
-    const job=pending.get(Number(id));pending.delete(Number(id));
+export async function finishSplitReply(ctx,id,isCurrent=()=>true){
+    const at=Number(id),message=ctx.chat?.[at],jobs=pending,job=jobs.get(message);
     if(!job)return false;
-    const message=ctx.chat?.[Number(id)];if(!message)return false;
+    jobs.delete(message);
+    const valid=()=>jobs===pending&&isCurrent()&&ctx.chat[at]===message&&message.extra?.silly_teyvat_split?.id===job.split;
+    if(!valid())return false;
     if(job.renamed)rerender(ctx,Number(id),message);
     else ctx.updateMessageBlock?.(Number(id),message);
     const keep=['api','model','gen_id','silly_teyvat_combat_scene'];
     for(const [i,part] of job.rest.entries()){
+        if(!valid())return false;
         const extra=Object.fromEntries(keep.filter(k=>message.extra?.[k]!==undefined).map(k=>[k,structuredClone(message.extra[k])]));
         const next={name:part.who.name,is_user:false,is_system:false,send_date:message.send_date,gen_started:message.gen_started,gen_finished:message.gen_finished,mes:part.text,extra};
         wear(ctx,next,part.who);
@@ -146,8 +160,10 @@ export async function finishSplitReply(ctx,id){
         ctx.chat.push(next);const nextId=ctx.chat.length-1;
         ctx.addOneMessage?.(next);
         if(ctx.eventTypes?.MESSAGE_RECEIVED)await ctx.eventSource?.emit?.(ctx.eventTypes.MESSAGE_RECEIVED,nextId,'normal');
+        if(!valid())return false;
         if(ctx.eventTypes?.CHARACTER_MESSAGE_RENDERED)await ctx.eventSource?.emit?.(ctx.eventTypes.CHARACTER_MESSAGE_RENDERED,nextId,'normal');
     }
+    if(!valid())return false;
     await ctx.saveChat?.();
     return true;
 }
@@ -156,7 +172,8 @@ export function restoreSwipedSpeaker(ctx,id){
     const message=ctx.chat?.[Number(id)];if(!message?.silly_teyvat_owner)return false;
     const saved=message.extra?.silly_teyvat_speaker,owner=message.silly_teyvat_owner;
     const who=saved || {name:owner.name,avatar:owner.avatar,kind:owner.avatar===NARRATOR_AVATAR||owner.name===NARRATOR_NAME?'narrator':'character'};
-    if(who.name===message.name)return false;
+    const avatar=who.kind==='narrator'?narratorAvatar(ctx):who.avatar;
+    if(who.name===message.name&&(avatar || '')===(message.original_avatar || ''))return false;
     wear(ctx,message,who);if(!saved)delete message.extra.silly_teyvat_speaker;
     rerender(ctx,Number(id),message);
     return true;

@@ -8,8 +8,9 @@ import {isNarrator} from './narrator.js';
 import {mediaSettings} from './media-store.js';
 import {linkedCard} from './persona-link.js';
 import {isEnemy} from './character-properties.js';
+import {bundledCharacterName} from './game-character-ownership.js';
 import {baseName} from './card-name.js';
-import {cardByAvatar} from './card-index.js';
+import {cardByAvatar,libraryMemo} from './card-index.js';
 
 export const TRUST_MAX=5;
 export const RELATIONSHIP_TRUST={
@@ -149,7 +150,8 @@ const SECTION=/^\s*\**relationships?\**\s*:?\s*\**\s*$/im;
 export function relationshipNames(ctx,card){
     const description=String(card?.data?.description ?? card?.description ?? ''),heading=SECTION.exec(description);
     if(!heading)return [];
-    const others=(ctx.characters || []).filter(c=>c.name!==card.name&&!isEnemy(ctx,c)&&!isNarrator(c)).map(c=>c.name),found=new Set();
+    const allNames=libraryMemo(ctx,'relationship-names',list=>list.filter(c=>!isEnemy(ctx,c)&&!isNarrator(c)).map(c=>c.name));
+    const others=allNames.filter(n=>n!==card.name),found=new Set();
     for(const line of description.slice(heading.index+heading[0].length).split('\n')){
         const label=/^[-*\s]*([^:\n]{1,70}):\s*\S/.exec(line)?.[1];if(!label)continue;
         for(const part of label.split(/,|&|\band\b/).map(s=>s.replace(/\*/g,'').trim())){
@@ -163,7 +165,7 @@ export function relationshipNames(ctx,card){
 const clampTrust=value=>Math.max(0,Math.min(TRUST_MAX,Math.round(Number(value)*10)/10));
 const savedList=(ctx,card)=>mediaSettings(ctx).startingTrust?.[card.avatar] || {};
 function cardList(ctx,card){
-    return RELATIONSHIP_TRUST[baseName(card)] || Object.fromEntries(relationshipNames(ctx,card).map(name=>[name,UNRATED_TRUST]));
+    return RELATIONSHIP_TRUST[bundledCharacterName(ctx,card)] || Object.fromEntries(relationshipNames(ctx,card).map(name=>[name,UNRATED_TRUST]));
 }
 // Who a character already trusts, warmest first: [{name,value}].
 export function startingTrustList(ctx,card){
@@ -188,7 +190,8 @@ export function resetStartingTrust(ctx,card){
 }
 // The names the player answers to: the card their persona is linked to, and the persona's own name.
 function playerNames(ctx){
-    return new Set([linkedCard(ctx)?.name,ctx.name1].filter(Boolean).map(name=>name.toLocaleLowerCase()));
+    const card=linkedCard(ctx);
+    return new Set([card?.name,card&&baseName(card),ctx.name1].filter(Boolean).map(name=>name.toLocaleLowerCase()));
 }
 // Where a character's trust begins in a new chat with the current persona.
 export function startingTrust(ctx,avatar){

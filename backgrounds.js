@@ -1,33 +1,29 @@
-import {newLocalId} from './local-id.js';
 import {mediaSettings,localMediaPath} from './media-store.js';
 import {pageSignature} from './page-sprites.js';
-import {recordTravel,travellingAvatars} from './travel-history.js';
 
 export function backgroundRegions(ctx){return mediaSettings(ctx).backgroundRegions ??= [];}
 export function travelState(ctx){ctx.chatMetadata ??= {};return ctx.chatMetadata.silly_teyvat_world ??= {regionId:'',epoch:'',location:null};}
 export function saveTravel(ctx){if(ctx.saveMetadataDebounced)ctx.saveMetadataDebounced();else void ctx.saveChat?.();}
-export function selectRegion(ctx,id){
-    const region=backgroundRegions(ctx).find(r=>r.id===id);
-    const state=travelState(ctx);state.regionId=region?.id || '';state.epoch=newLocalId();
-    const from=structuredClone(state.location);state.location=structuredClone(region?.locations.find(l=>l.path&&!l.blank) || null);state.entry=structuredClone(state.location);recordTravel(ctx,from,state.location,{reason:'region',avatars:travellingAvatars(ctx,state.location || {},{automatic:true})});saveTravel(ctx);return state;
-}
-export function visitLocation(ctx,id){
-    const state=travelState(ctx),region=backgroundRegions(ctx).find(r=>r.id===state.regionId);
-    const location=region?.locations.find(l=>l.id===id&&l.path&&!l.blank);
-    if(!location)throw new Error('Choose artwork in the selected region first.');
-    const from=structuredClone(state.location);state.epoch=newLocalId();state.location=structuredClone(location);state.entry=structuredClone(location);recordTravel(ctx,from,location,{reason:'visit',avatars:travellingAvatars(ctx,location,{automatic:true})});saveTravel(ctx);
-}
 export function mountBackgrounds({host,getContext,onChange=()=>{}}){
     const layer=document.createElement('div');layer.id='gi-background-stage';layer.hidden=true;layer.setAttribute('aria-hidden','true');host.append(layer);
-    let chatKey='',active=false,current=null,paintKey='';
+    let chatKey='',active=false,current=null,paintKey='',lastHidden=true,lastBg='',lastLabel='';
     const identity=ctx=>`${ctx.groupId || ctx.characterId}:${ctx.getCurrentChatId?.() || ctx.chatId || ''}`;
     const cached=(message)=>message?.extra?.silly_teyvat?.backgrounds?.[String(message.swipe_id ?? 0)];
-    function paint(location,regionId=travelState(getContext()).regionId){const path=localMediaPath(location?.path);layer.hidden=!active||!path;layer.style.backgroundImage=path?`url(${JSON.stringify(path)})`:'';layer.dataset.location=location?.label || '';current=active&&location?{location,regionId}:null;const key=JSON.stringify(current);if(key!==paintKey){paintKey=key;onChange();}}
+    const freshFor=(record,state)=>!record?.location?.id||record.location.id!==state.location?.id||(record.location.path===state.location.path&&record.location.label===state.location.label);
+    function paint(location,regionId=getContext().chatMetadata?.silly_teyvat_world?.regionId){
+        const path=localMediaPath(location?.path),hidden=!active||!path,bg=path?`url(${JSON.stringify(path)})`:'',label=location?.label || '';
+        if(hidden!==lastHidden){lastHidden=hidden;layer.hidden=hidden;}
+        if(bg!==lastBg){lastBg=bg;layer.style.backgroundImage=bg;}
+        if(label!==lastLabel){lastLabel=label;layer.dataset.location=label;}
+        current=active&&location?{location,regionId}:null;
+        const key=current?`${regionId || ''}\0${location.id || ''}\0${location.path || ''}\0${label}`:'';
+        if(key!==paintKey){paintKey=key;onChange();}
+    }
     function previous(ctx,id,state){
         const latest=id===ctx.chat.length-1,travel=i=>ctx.chat[i]?.extra?.silly_teyvat_travel;
         if(!latest&&travel(id)?.to)return travel(id).to;
         for(let i=id-1;i>=0;i--){
-            const record=cached(ctx.chat[i]);if(record&&(!latest||record.epoch===state.epoch)&&record.signature===pageSignature(ctx.chat[i].mes || ''))return record.location;
+            const record=cached(ctx.chat[i]);if(record&&(!latest||(record.epoch===state.epoch&&freshFor(record,state)))&&record.signature===pageSignature(ctx.chat[i].mes || ''))return record.location;
             if(!latest&&travel(i)?.to)return travel(i).to;
         }
         // A message skipped by a teleport was never drawn, so the journey record says where it happened.
@@ -43,15 +39,16 @@ export function mountBackgrounds({host,getContext,onChange=()=>{}}){
     const api={
         get current(){return current;},
         sync({on,id,generating}){
-            const ctx=getContext(),prefs=mediaSettings(ctx),state=travelState(ctx),nextChat=identity(ctx);
+            const ctx=getContext(),prefs=mediaSettings(ctx),nextChat=identity(ctx);
             if(nextChat!==chatKey){api.reset();chatKey=nextChat;}
             active=on&&prefs.backgroundsEnabled!==false;
             if(!active){paint(null);return;}
+            const state=travelState(ctx);
             const message=ctx.chat[id];if(!message){paint(state.location);return;}
             const signature=pageSignature(message.mes || '');
             const record=cached(message),latest=id===ctx.chat.length-1;
             if(latest&&state.manualAt?.id===id&&state.manualAt.swipe===String(message.swipe_id ?? 0)&&state.manualAt.signature===signature){paint(state.location);return;}
-            if(record?.signature===signature&&(!latest||record.epoch===state.epoch)){paint(record.location,record.regionId);return;}
+            if(record?.signature===signature&&(!latest||(record.epoch===state.epoch&&freshFor(record,state)))){paint(record.location,record.regionId);return;}
             const region=backgroundRegions(ctx).find(r=>r.id===state.regionId),base=previous(ctx,id,state);
             paint(region?base:null);
             // Locations only change through the player. Record where this message happened.

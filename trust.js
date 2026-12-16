@@ -6,13 +6,14 @@ import {mediaSettings} from './media-store.js';
 import {isEnemy} from './character-properties.js';
 import {partyMembers,USER_KEY} from './combat-state.js';
 import {linkedCard,playedAvatars} from './persona-link.js';
-import {syncPromptOrder} from './prompt-order.js';
+import {generationPrompt,syncPromptOrder} from './prompt-order.js';
 import {ITEMS} from './battle-items.js';
 import {giftTastes} from './gift-tastes.js';
 import {trustChange,stripTrustTags} from './trust-tags.js';
 import {TRUST_MAX,startingTrust} from './relationship-trust.js';
 import {defaultPrompt,promptText,renderPrompt} from './prompt-templates.js';
-import {cardByAvatar} from './card-index.js';
+import {cardByAvatar,cardByName,cardPosition} from './card-index.js';
+import {castIdentity} from './location-cast.js';
 
 export {TRUST_MAX};
 export const TRUST_BANDS=[
@@ -33,7 +34,7 @@ function bandMeaning(ctx,band){
 const tenth=n=>Math.round(n*10)/10;
 const clamp=n=>Math.max(0,Math.min(TRUST_MAX,tenth(n)));
 export function speakerCard(ctx,message){
-    return (message?.original_avatar&&cardByAvatar(ctx,message.original_avatar)) || ctx.characters?.find(c=>c.name===message?.name) || null;
+    return (message?.original_avatar&&cardByAvatar(ctx,message.original_avatar)) || cardByName(ctx,message?.name) || null;
 }
 // The change a chat message makes, if any. A gift's change lives on its narration, and the reply to a
 // gift never counts on its own, so regenerating that reply cannot change the result of the gift.
@@ -79,7 +80,7 @@ export function trustPrompt(ctx){
         levels:TRUST_BANDS.map((band,i)=>`- ${band.min} to ${i===TRUST_BANDS.length-1?TRUST_MAX:band.min+.9} (${band.name}): ${bandMeaning(ctx,band)}`).join('\n')});
 }
 export function syncTrustPrompt(ctx,on=true){
-    const text=on?trustPrompt(ctx):'',injected=syncPromptOrder(ctx,{silly_teyvat_trust:text})?'':text;
+    const text=on?trustPrompt(ctx):'',injected=syncPromptOrder(ctx,{silly_teyvat_trust:text})?'':generationPrompt(text);
     if(ctx.extensionPrompts?.silly_teyvat_trust?.value!==injected)ctx.setExtensionPrompt?.('silly_teyvat_trust',injected,0,0,false,0);
     return text;
 }
@@ -99,16 +100,24 @@ export function cleanThoughts(text,name){
 }
 // Quiet generation with the character's full card and the chat as context. It never touches the chat.
 export async function askThoughts(getContext,avatar,{loadScript=()=>import('/script.js')}={}){
-    const script=await loadScript();let ctx=getContext();
-    if(script.isGenerating()||script.isChatSaving)throw new Error('Wait for the current reply to finish, then ask again.');
+    let ctx=getContext();
+    const chat=castIdentity(ctx),isCurrent=()=>castIdentity(ctx)===chat;
+    const script=await loadScript();ctx=getContext();
+    if(!isCurrent())return null;
+    const requireIdle=()=>{if(script.isGenerating()||script.isChatSaving)throw new Error('Wait for the current reply to finish, then ask again.');};
+    requireIdle();
     if(ctx.onlineStatus==='no_connection')throw new Error('Connect your main API to hear what they think.');
-    const card=cardByAvatar(ctx,avatar);if(!card)throw new Error('This character card is no longer installed.');
-    const index=ctx.characters.indexOf(card),chat=ctx.getCurrentChatId?.();
+    let card=cardByAvatar(ctx,avatar);if(!card)throw new Error('This character card is no longer installed.');
+    let index=cardPosition(ctx,avatar);
     await script.unshallowCharacter?.(index);
-    ctx=getContext();const level=trustOf(ctx,avatar);
+    ctx=getContext();if(!isCurrent())return null;
+    requireIdle();
+    card=cardByAvatar(ctx,avatar);index=cardPosition(ctx,avatar);
+    if(index<0)throw new Error('This character card is no longer installed.');
+    const level=trustOf(ctx,avatar);
     const text=cleanThoughts(await ctx.generateQuietPrompt({quietPrompt:thoughtsPrompt(ctx,card,level),quietToLoud:false,forceChId:index,responseLength:260,removeReasoning:true}),card.name);
     ctx=getContext();
-    if(ctx.getCurrentChatId?.()!==chat)return null;
+    if(!isCurrent())return null;
     if(!text)throw new Error(`${card.name} isn't saying. Try again in a moment.`);
     const entry={text,level,player:ctx.name1 || ''};thoughtStore(ctx)[avatar]=entry;ctx.saveMetadataDebounced?.();
     return entry;

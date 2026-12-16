@@ -1,4 +1,4 @@
-import {activeGroup,inPartyChat} from './party.js';
+import {activeGroup,inPartyChat,noChatOpen} from './party.js';
 import {beginOpeningScene,openingCharacter} from './opening-scene.js';
 import {isEnemy} from './character-properties.js';
 import {activeEnemies,friendlyEnemies,healParty} from './combat-state.js';
@@ -8,14 +8,15 @@ import {deliverLocationGreeting} from './location-greetings.js';
 import {partyAvatars} from './travel-history.js';
 import {arrivalReply,narratorArrival} from './arrival-policy.js';
 import {assignedResidents,requireLocationCapacity} from './location-capacity.js';
-import {encounterResidents,rollLocationEncounter} from './location-encounters.js';
+import {encounterResidents,locationResidents,rollLocationEncounter} from './location-encounters.js';
 import {newLocalId} from './local-id.js';
 import {playedAvatars} from './persona-link.js';
 import {ABYSS_HOME,abyssAvatar} from './twin-roles.js';
 import {NARRATOR_AVATAR,narratorAvatar} from './narrator.js';
 import {isGuildStaff} from './guild.js';
 import {companionSide,playingEnemy} from './enemy-persona.js';
-import {cardByAvatar,hasCard} from './card-index.js';
+import {cardByAvatar,cardPosition,hasCard} from './card-index.js';
+import {createMachine} from './machine.js';
 
 export const castIdentity=ctx=>`${ctx.groupId || ctx.characterId}:${ctx.getCurrentChatId?.() || ctx.chatId || ''}`;
 export function locationCastState(ctx){
@@ -31,7 +32,7 @@ export function rememberDefaultLocations(ctx){
     if(changed)ctx.saveSettingsDebounced();return prefs.defaultCharacterLocations;
 }
 export function residentLocation(ctx,avatar){
-    const placements=locationCastState(ctx).placements || {};
+    const placements=noChatOpen(ctx)?{}:locationCastState(ctx).placements || {};
     const id=Object.hasOwn(placements,avatar)?placements[avatar]:locations(ctx).find(l=>l.residents?.includes(avatar))?.id;
     return locations(ctx).find(l=>l.id===id) || null;
 }
@@ -45,15 +46,43 @@ export function defaultCharacterLocation(ctx,avatar){
     return locations(ctx).find(l=>l.id===id) || locations(ctx).find(l=>l.id===defaults[avatar]) || null;
 }
 export function placeResident(ctx,avatar,locationId){
-    if(!hasCard(ctx,avatar))throw new Error('This character card is no longer installed.');
-    if(isEnemy(ctx,avatar)&&locationId)throw new Error('Enemy cards belong in Wilderness encounters, not tied characters.');
-    const target=locations(ctx).find(l=>l.id===locationId);if(locationId&&!target)throw new Error('This location no longer exists.');
+    const target=requirePlaceable(ctx,avatar,locationId);
     if(target)requireLocationCapacity(ctx,target,[...new Set([...assignedResidents(ctx,target),avatar])]);
     const defaults=rememberDefaultLocations(ctx);
     if(target&&!Object.hasOwn(defaults,avatar))defaults[avatar]=target.id;
     for(const location of locations(ctx))location.residents=(location.residents || []).filter(a=>a!==avatar);
     if(target)target.residents.push(avatar);
-    delete locationCastState(ctx).placements[avatar];delete locationCastState(ctx).leftBehind?.[avatar];ctx.saveSettingsDebounced();saveTravel(ctx);
+    ctx.saveSettingsDebounced();
+    // The welcome page's metadata belongs to no chat, so there is nothing of a journey to clear or save.
+    if(noChatOpen(ctx))return;
+    delete locationCastState(ctx).placements[avatar];delete locationCastState(ctx).leftBehind?.[avatar];saveTravel(ctx);
+}
+function requirePlaceable(ctx,avatar,locationId){
+    if(!hasCard(ctx,avatar))throw new Error('This character card is no longer installed.');
+    if(isEnemy(ctx,avatar)&&locationId)throw new Error('Enemy cards belong in Wilderness encounters, not tied characters.');
+    if(isGuildStaff(ctx,avatar))throw new Error('Katheryne stays at every Adventurers’ Guild branch.');
+    if(avatar===abyssAvatar(ctx))throw new Error('The Abyss twin stays in the Chasm.');
+    const target=locations(ctx).find(l=>l.id===locationId);if(locationId&&!target)throw new Error('This location no longer exists.');
+    return target || null;
+}
+// Who counts towards a location's character limit. With no chat open, those who live there. In a journey,
+// whoever is there in it, apart from companions travelling with the party from elsewhere, who use no slots.
+export function locationHeadcount(ctx,location){
+    if(noChatOpen(ctx))return assignedResidents(ctx,location);
+    const party=new Set(partyAvatars(ctx)),abyss=abyssAvatar(ctx),lives=new Set(location.residents || []);
+    return locationResidents(ctx,location.id).map(c=>c.avatar).filter(a=>(lives.has(a)||!party.has(a))&&!isGuildStaff(ctx,a)&&a!==abyss);
+}
+// A move made on the map during a journey belongs to that journey alone. Where the character lives in every
+// other journey (their default, set on the map with no chat open, or in Profile) stays as it was.
+export function placeInChat(ctx,avatar,locationId){
+    const target=requirePlaceable(ctx,avatar,locationId);
+    if(target)requireLocationCapacity(ctx,target,[...new Set([...locationHeadcount(ctx,target),avatar])]);
+    const state=locationCastState(ctx);state.placements[avatar]=target?.id || null;delete state.leftBehind?.[avatar];saveTravel(ctx);
+}
+// The map's character picker: with no chat open it moves where the character lives, their default for every
+// journey; with one open, only where they are in it.
+export function moveCharacter(ctx,avatar,locationId){
+    if(noChatOpen(ctx))setCharacterHome(ctx,avatar,locationId);else placeInChat(ctx,avatar,locationId);
 }
 // Profile's Home waypoint: where the character lives, and where a greeting with no waypoint of its own
 // starts. None (null) is remembered too, so the bundled home is not given back on the next start.
@@ -64,26 +93,12 @@ export function setCharacterHome(ctx,avatar,locationId){
 export function residentsAt(ctx,id){
     return id?encounterResidents(ctx,id):[];
 }
-export function assignResidents(ctx,locationId,avatars){
-    const target=locations(ctx).find(l=>l.id===locationId);if(!target)throw new Error('Choose a location first.');
-    const defaults=rememberDefaultLocations(ctx),state=locationCastState(ctx);
-    const selected=[...new Set(avatars)].filter(a=>hasCard(ctx,a));
-    if(selected.some(a=>isEnemy(ctx,a)))throw new Error('Enemy cards cannot be tied characters.');
-    requireLocationCapacity(ctx,target,selected);
-    for(const avatar of selected)if(!Object.hasOwn(defaults,avatar))defaults[avatar]=locationId;
-    for(const location of locations(ctx)){
-        if(location.id===locationId)location.residents=selected;
-        else if(location.residents)location.residents=location.residents.filter(a=>!selected.includes(a));
-    }
-    for(const avatar of selected)delete state.placements[avatar];
-    ctx.saveSettingsDebounced();saveTravel(ctx);
-}
 export function castMembership(ctx){
     const state=locationCastState(ctx),group=activeGroup(ctx);
     const original=(group?group.members:[ctx.characters?.[ctx.characterId]?.avatar]).filter(a=>a&&a!==NARRATOR_AVATAR),played=playedAvatars(ctx);
     const members=original.filter(a=>!played.has(a)),taken=original.filter(a=>played.has(a));
     const opening=openingCharacter(ctx);
-    if(opening){const next=members.includes(opening)?[opening]:hasCard(ctx,opening)?[opening]:members.slice(0,1);const removed=original.filter(a=>!next.includes(a)),added=next.filter(a=>!members.includes(a));return {core:[...next],members:next,managed:[],added,removed,changed:added.length>0||removed.length>0,forced:null};}
+    if(opening){const next=members.includes(opening)?[opening]:hasCard(ctx,opening)?[opening]:members.slice(0,1);const removed=original.filter(a=>!next.includes(a)),added=next.filter(a=>!members.includes(a));return {core:[...next],members:next,managed:[],added,removed,changed:added.length>0||removed.length>0};}
     let core=[...(state.core || members.filter(a=>!state.managed.includes(a)))].filter(a=>companionSide(ctx,a)&&!played.has(a));
     const wanted=[...(mediaSettings(ctx).locationEncounters===false?members.filter(a=>companionSide(ctx,a)):residentsAt(ctx,travelState(ctx).location?.id).map(c=>c.avatar)),...activeEnemies(ctx).map(e=>e.avatar),...friendlyEnemies(ctx)].filter(a=>!played.has(a));
     // Katheryne is part of the scene only at a Guild branch, even when a chat began with her.
@@ -91,12 +106,11 @@ export function castMembership(ctx){
     let removed=[...taken,...members.filter(a=>(state.managed.includes(a)||!companionSide(ctx,a)||isEnemy(ctx,a)||isGuildStaff(ctx,a))&&!wanted.includes(a)&&!core.includes(a))];
     const added=wanted.filter(a=>!members.includes(a));
     let next=[...new Set([...members.filter(a=>!removed.includes(a)),...added])];
-    const forced=null; // The player is a complete party even with no NPC members.
     const managed=[...new Set([...state.managed.filter(a=>wanted.includes(a)&&!core.includes(a)),...added.filter(a=>!core.includes(a))])];
     // The Narrator is the party only while no other card is in it, and is never one of its members in any other sense.
     const narrator=narratorAvatar(ctx),alone=Boolean(narrator&&!next.length&&(group||state.guildStaffDefeatedAt)),had=Boolean(group?.members?.includes(NARRATOR_AVATAR));
     if(alone){next=[narrator];if(!had)added.push(narrator);}else if(had)removed=[...removed,NARRATOR_AVATAR];
-    return {core:[...core],members:next,managed,added,removed,changed:added.length>0||removed.length>0,forced};
+    return {core:[...core],members:next,managed,added,removed,changed:added.length>0||removed.length>0};
 }
 // Non-core companions are asked first. Every companion may stay behind; an
 // empty NPC roster is a valid player-only journey.
@@ -114,15 +128,17 @@ export async function planTeleportParty(ctx,destination,ask,isCurrent=()=>true){
     const flexible=Boolean(mediaSettings(ctx).allowMainDeparture);
     const main=[ctx.characters?.[ctx.characterId]?.avatar,state.source?.avatar,...(state.core || []),members[0]].find(a=>members.includes(a));
     const guestAvatars=residentsAt(ctx,from).filter(c=>state.managed.includes(c.avatar)&&!state.core?.includes(c.avatar)).map(c=>c.avatar);
-    const candidates=(ctx.characters || []).filter(c=>members.includes(c.avatar)&&goes(c.avatar)&&(playingEnemy(ctx)||flexible||guestAvatars.includes(c.avatar))).sort((a,b)=>Number(a.avatar===main)-Number(b.avatar===main));
-    for(let index=0;index<candidates.length;index++){
-        const character=candidates[index],forced=false;
+    const candidates=[...new Set(members)].filter(a=>goes(a)&&(playingEnemy(ctx)||flexible||guestAvatars.includes(a)))
+        .map(a=>[cardPosition(ctx,a),a]).filter(([at])=>at>=0)
+        .sort((a,b)=>Number(a[1]===main)-Number(b[1]===main)||a[0]-b[0])
+        .map(([at])=>ctx.characters[at]);
+    for(const character of candidates){
         const answer=await ask(character,destination);
         if(answer==null||!isCurrent())return null;
-        base.decisions.push({avatar:character.avatar,from,to:destination.id,take:answer,forced});
+        base.decisions.push({avatar:character.avatar,from,to:destination.id,take:answer});
     }
     base.travellers=members.filter(a=>goes(a)&&!base.decisions.some(d=>d.avatar===a&&!d.take));
-    base.flexible=flexible;return base;
+    base.flexible=flexible||playingEnemy(ctx);return base;
 }
 export function commitTeleportParty(ctx,plan){
     if(!plan||plan.key&&castIdentity(ctx)!==plan.key||plan.from&&travelState(ctx).location?.id!==plan.from)return false;
@@ -159,13 +175,27 @@ export function makeGroupSnapshot(ctx,members,cast){
 }
 export function createLocationCastAdapter(getContext,{loadScript=()=>import('/script.js'),loadGroups=()=>import('/scripts/group-chats.js')}={}){
     const post=async(path,data)=>{const response=await fetch(path,{method:'POST',headers:getContext().getRequestHeaders(),body:JSON.stringify(data)});if(!response.ok)throw new Error(`Could not update the travel party (${response.status}).`);return response.json();};
+    async function updateGroup(ctx,members,isCurrent){
+        const existing=activeGroup(ctx);
+        if(!existing||!isCurrent())return false;
+        const next={...existing,members,disabled_members:(existing.disabled_members || []).filter(a=>members.includes(a))};
+        await post('/api/groups/edit',next);Object.assign(existing,next);
+        if(!isCurrent())return false;
+        await ctx.eventSource?.emit?.(ctx.eventTypes.GROUP_UPDATED,existing.id);
+        return isCurrent();
+    }
     // One updating group per chat: reopen this chat's journey group if it exists,
     // otherwise copy the chat into a single new one. Later swaps edit it in place.
     async function enterJourneyGroup(ctx,plan,isCurrent,script){
         await ctx.saveChat?.();if(!isCurrent())return false;
         const sourceAvatar=ctx.characters?.[ctx.characterId]?.avatar,sourceChat=ctx.getCurrentChatId?.() || ctx.chatId || '';
         const native=await loadGroups();
-        const waitSaved=async()=>{for(let attempt=0;attempt<100&&script.isChatSaving;attempt++){await new Promise(resolve=>setTimeout(resolve,100));if(!isCurrent())return false;}return isCurrent();};
+        if(!isCurrent())return false;
+        const waitSaved=async()=>{
+            for(let attempt=0;attempt<100&&script.isChatSaving;attempt++){await new Promise(resolve=>setTimeout(resolve,100));if(!isCurrent())return false;}
+            if(script.isChatSaving)throw new Error('The chat is still saving. Retry location guests from the map.');
+            return isCurrent();
+        };
         const reusable=(ctx.groups || []).find(g=>g.silly_teyvat_journey?.managed===true&&g.silly_teyvat_journey.source?.avatar===sourceAvatar&&g.silly_teyvat_journey.source?.chatId===sourceChat);
         if(reusable){
             const next={...reusable,members:plan.members,disabled_members:(reusable.disabled_members || []).filter(a=>plan.members.includes(a))};
@@ -190,22 +220,17 @@ export function createLocationCastAdapter(getContext,{loadScript=()=>import('/sc
     }
     return {
         greet:(entry,isCurrent)=>deliverLocationGreeting(getContext,entry,isCurrent,{loadScript}),
+        updateGroup,
         async apply(ctx,plan,isCurrent){
             if(!isCurrent())return false;
             const script=await loadScript();
+            if(!isCurrent())return false;
             // A group batch can span several replies. Leave its roster alone.
             for(let attempt=0;attempt<100&&(script.isGenerating()||script.isChatSaving);attempt++){
                 await new Promise(resolve=>setTimeout(resolve,100));if(!isCurrent())return false;
             }
             if(script.isGenerating()||script.isChatSaving)throw new Error('The chat is busy. Retry location guests from the map after generation finishes.');
-            if(ctx.groupId){
-                const existing=activeGroup(ctx);
-                const next={...existing,members:plan.members,disabled_members:(existing.disabled_members || []).filter(a=>plan.members.includes(a))};
-                await post('/api/groups/edit',next);Object.assign(existing,next);
-                if(!isCurrent())return false;
-                await ctx.eventSource?.emit?.(ctx.eventTypes.GROUP_UPDATED,existing.id);
-                return true;
-            }
+            if(ctx.groupId)return updateGroup(ctx,plan.members,isCurrent);
             return enterJourneyGroup(ctx,plan,isCurrent,script);
         },
     };
@@ -213,42 +238,57 @@ export function createLocationCastAdapter(getContext,{loadScript=()=>import('/sc
 export function mountLocationCast({host,getContext,adapter=createLocationCastAdapter(getContext),onChange=()=>{},announce=()=>{}}){
     const dialog=document.createElement('dialog');dialog.id='gi-travel-party';dialog.setAttribute('aria-labelledby','gi-travel-party-title');
     dialog.innerHTML='<small>Silly Teyvat · Travel companions</small><h2 id="gi-travel-party-title"></h2><p></p><div><button type="button" data-party="yes">Yes, come along</button><button type="button" data-party="no">No, stay here</button><button type="button" data-party="cancel">Cancel teleport</button></div>';
-    host.append(dialog);const abort=new AbortController();let disposed=false,busy=false,generating=false,enabled=false,revision=0,signature='',failed='',pendingAnswer=null;
-    const signatureFor=ctx=>JSON.stringify([mediaSettings(ctx).locationEncounters,mediaSettings(ctx).wildernessEncounters,castIdentity(ctx),travelState(ctx).location?.id,locations(ctx).map(l=>[l.id,l.residents]),activeEnemies(ctx).map(e=>[e.key,e.avatar,e.hp]),friendlyEnemies(ctx),locationCastState(ctx),activeGroup(ctx)?.members,(ctx.characters || []).map(c=>c.avatar)]);
-    const current=(key,token)=>!disposed&&token===revision&&castIdentity(getContext())===key;
+    host.append(dialog);const abort=new AbortController();let disposed=false,generating=false,enabled=false,revision=0,signature='',failed='',pendingAnswer=null;
     function finishAnswer(value){if(dialog.open)dialog.close();const resolve=pendingAnswer;pendingAnswer=null;resolve?.(value);}
+    const task=createMachine({name:'location-cast-task',initial:'idle',states:{
+        idle:{on:{RECONCILE:'reconciling',TELEPORT:'teleporting'}},
+        reconciling:{on:{DONE:'idle'}},
+        teleporting:{on:{DONE:'idle'},exit:()=>finishAnswer(null)},
+    }});
+    const busy=()=>!task.is('idle');
+    const signatureFor=ctx=>{
+        const locs=locations(ctx),state=locationCastState(ctx),group=activeGroup(ctx);
+        const tracked=new Set([NARRATOR_AVATAR,...(group?.members || []),...Object.keys(state.placements || {})]);
+        for(const l of locs)for(const a of l.residents || [])tracked.add(a);
+        return JSON.stringify([mediaSettings(ctx).locationEncounters,mediaSettings(ctx).wildernessEncounters,castIdentity(ctx),travelState(ctx).location?.id,locs.map(l=>[l.id,l.residents]),activeEnemies(ctx).map(e=>[e.key,e.avatar,e.hp]),friendlyEnemies(ctx),state,group?.members,(ctx.characters || []).length,ctx.characters?.[ctx.characterId]?.avatar || '',[...tracked].map(a=>hasCard(ctx,a)?1:0)]);
+    };
+    const current=(key,token)=>!disposed&&token===revision&&castIdentity(getContext())===key;
     function ask(character,destination){
         dialog.querySelector('h2').textContent=`Take ${character.name} with you?`;
         dialog.querySelector('p').textContent=`If you take ${character.name}, they will be tied to ${destination.label} in this chat. Otherwise they stay here and leave the scene.`;
         dialog.showModal();return new Promise(resolve=>{pendingAnswer=resolve;});
     }
     const api={
-        get busy(){return busy;},
+        get busy(){return busy();},
         sync({on,generating:writing=false}={}){
-            const nextEnabled=Boolean(on&&(mediaSettings(getContext()).locationEncounters!==false||mediaSettings(getContext()).wildernessEncounters!==false||partyAvatars(getContext()).some(a=>isEnemy(getContext(),a))||inPartyChat(getContext())&&!partyAvatars(getContext()).length));
+            if(disposed)return;
+            const ctx=getContext(),prefs=mediaSettings(ctx),party=partyAvatars(ctx);
+            const nextEnabled=Boolean(on&&(prefs.locationEncounters!==false||prefs.wildernessEncounters!==false||party.some(a=>isEnemy(ctx,a))||inPartyChat(ctx)&&!party.length));
             if(nextEnabled!==enabled||(generating&&!writing))signature='';
             enabled=nextEnabled;generating=writing;
             if(generating)finishAnswer(null);
-            const ctx=getContext(),key=castIdentity(ctx);
-            const state=locationCastState(ctx),avatar=ctx.characters?.[ctx.characterId]?.avatar;if(!inPartyChat(ctx)&&avatar&&!state.opening&&!state.encounter&&!state.arrival)beginOpeningScene(ctx,avatar,travelState(ctx).location?.id);
+            const key=castIdentity(ctx);
             if(api.chatKey&&key!==api.chatKey){revision++;finishAnswer(null);failed='';signature='';}api.chatKey=key;
             if(!enabled){finishAnswer(null);return;}
+            const state=locationCastState(ctx),avatar=ctx.characters?.[ctx.characterId]?.avatar;if(!inPartyChat(ctx)&&avatar&&!state.opening&&!state.encounter&&!state.arrival)beginOpeningScene(ctx,avatar,travelState(ctx).location?.id);
             // Nothing is reconciled while a reply is written or a change is under way, so the roster (every
             // waypoint and card) is not read on each streamed frame.
-            if(busy||generating)return;
+            if(busy()||generating)return;
             rememberDefaultLocations(ctx);
             const next=signatureFor(ctx);
             if(next!==signature&&next!==failed){signature=next;void api.reconcile();}
         },
         async reconcile(){
-            if(disposed||busy||generating||!enabled)return;
+            if(disposed||busy()||generating||!enabled)return;
             const ctx=getContext(),key=castIdentity(ctx),token=revision,plan=castMembership(ctx),state=locationCastState(ctx);
             if(!travelState(ctx).location?.id)return;
-            busy=true;
+            task.send('RECONCILE');
             try{
                 // Old per-resident queues must not replay a row of introductions
                 // when an existing journey is reopened after this upgrade.
+                const priorPending=state.pendingGreetings?.length || 0;
                 state.pendingGreetings=(state.pendingGreetings || []).filter(entry=>entry.policyVersion===2);
+                let dirty=state.pendingGreetings.length!==priorPending;
                 const arrival=state.arrival?.locationId===travelState(ctx).location.id&&!state.arrival.handled?state.arrival:null;
                 const sceneResidents=[...(mediaSettings(ctx).locationEncounters===false?[]:residentsAt(ctx,arrival?.locationId)),...activeEnemies(ctx).map(e=>cardByAvatar(ctx,e.avatar)).filter(Boolean),...friendlyEnemies(ctx).map(a=>cardByAvatar(ctx,a)).filter(Boolean)];
                 const reply=arrival?narratorArrival(ctx,plan,arrival) || arrivalReply(ctx,plan,sceneResidents,homeDefaults(ctx)):null;
@@ -258,13 +298,13 @@ export function mountLocationCast({host,getContext,adapter=createLocationCastAda
                     if(!applied)return;
                     if(applied.converted){signature='';onChange({converted:true});return;}
                     if(!current(key,token))return;
-                    state.core=plan.core;state.managed=plan.managed;if(plan.forced)state.placements[plan.forced]=travelState(ctx).location.id;
+                    state.core=plan.core;state.managed=plan.managed;dirty=true;
                     const names=list=>list.filter(a=>a!==NARRATOR_AVATAR).map(a=>cardByAvatar(ctx,a)?.name || a).join(', ');
                     announce([names(plan.added)?`${names(plan.added)} joined the party.`:'',names(plan.removed)?`${names(plan.removed)} left the scene.`:''].filter(Boolean).join(' '));
                     onChange({added:plan.added,removed:plan.removed});
-                }else if(!state.core){state.core=plan.core;saveTravel(ctx);}
-                if(arrival){arrival.handled=true;state.pendingGreetings.push(...plan.greetings);}
-                saveTravel(ctx);
+                }else if(!state.core){state.core=plan.core;dirty=true;}
+                if(arrival){arrival.handled=true;state.pendingGreetings.push(...plan.greetings);dirty=true;}
+                if(dirty)saveTravel(ctx);
                 while(state.pendingGreetings?.length&&adapter.greet){
                     const entry=state.pendingGreetings[0];
                     const valid=()=>current(key,token)&&enabled&&locationCastState(getContext()).arrival?.key===entry.key&&travelState(getContext()).location?.id===entry.locationId&&(entry.mode==='narrator'?activeGroup(getContext())?.members:[...residentsAt(getContext(),entry.locationId).map(c=>c.avatar),...activeEnemies(getContext()).map(e=>e.avatar),...friendlyEnemies(getContext())])?.includes(entry.avatar);
@@ -273,15 +313,16 @@ export function mountLocationCast({host,getContext,adapter=createLocationCastAda
                     if(!current(key,token))return;
                     state.pendingGreetings.shift();saveTravel(ctx);
                 }
+                if(current(key,token))signature=signatureFor(getContext());
             }catch(error){if(!current(key,token))return;failed=signatureFor(getContext());const message=error.message || 'Could not update the travel party.';announce(message);globalThis.toastr?.error?.(message,'Silly Teyvat');console.warn('[Silly Teyvat] Location characters',error);}
-            finally{busy=false;onChange({settled:true});}
+            finally{task.send('DONE');onChange({settled:true});}
         },
         async prepareTeleport(destination){
             if(disposed||generating)throw new Error('Wait for the current reply to finish before teleporting.');
-            if(busy)throw new Error('The travel party is updating. Try Teleport again in a moment.');
-            const ctx=getContext(),key=castIdentity(ctx),token=revision;busy=true;
+            if(busy())throw new Error('The travel party is updating. Try Teleport again in a moment.');
+            const ctx=getContext(),key=castIdentity(ctx),token=revision;task.send('TELEPORT');
             try{return await planTeleportParty(ctx,destination,ask,()=>current(key,token)&&!generating);}
-            finally{busy=false;}
+            finally{task.send('DONE');}
         },
         commitTeleport(plan){
             if(!commitTeleportParty(getContext(),plan))return false;

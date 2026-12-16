@@ -7,21 +7,25 @@ import {circularCharacterAvatar} from './character-avatars.js';
 import {personaCard,activePersonaAvatar,personaKey} from './persona-wardrobe.js';
 import {linkedCard} from './persona-link.js';
 import {activeGroup} from './party.js';
-import {resonanceOf,planIntent,innateAura,auraList,applyForm} from './battle-engine.js';
+import {resonanceOf,planIntent,innateAura,auraList,applyForm,shuffleDeck} from './battle-engine.js';
 import {addToBag,CARD_DEFS,ITEMS} from './battle-items.js';
 import {formArt} from './battle-icons.js';
 import {combatArt} from './combat-art.js';
 import {journeyBag} from './starter-decks.js';
 import {baseName} from './card-name.js';
+import {bundledCharacterName} from './game-character-ownership.js';
 import {cardByAvatar} from './card-index.js';
 
 // Genius Invokation TCG card art, for characters and enemies that have a card of the same name.
-let tcgCards=new Set();
-export const tcgCardsReady=fetch(new URL('./assets/tcg/characters.json',import.meta.url)).then(r=>r.ok?r.json():[]).then(list=>{tcgCards=new Set(list);}).catch(()=>{});
+let tcgCards=new Map();
+export const tcgCardsReady=fetch(new URL('./assets/tcg/characters.json',import.meta.url)).then(r=>r.ok?r.json():[]).then(list=>{
+    tcgCards=new Map();
+    for(const name of list){tcgCards.set(name,name);const plain=name.replace(/:/g,'');if(!tcgCards.has(plain))tcgCards.set(plain,name);}
+}).catch(()=>{});
 export const tcgArt=name=>{
     if(!name)return '';
     // Some native cards omit a colon from the display name but retain the same enemy.
-    const canonical=tcgCards.has(name)?name:[...tcgCards].find(n=>n.replace(/:/g,'')===String(name));
+    const canonical=tcgCards.get(String(name));
     return canonical?new URL(`./assets/tcg/characters/${encodeURIComponent(canonical.replace(/:/g,''))}.webp`,import.meta.url).href:'';
 };
 // The party's shared item bag, saved per chat. A new journey starts with its character's starter deck.
@@ -54,10 +58,12 @@ export function setDeckCount(ctx,id,count){
     return next;
 }
 
-// Where a fighter's moveset edits are saved: the card avatar, or the persona key for your own persona.
-export function kitKey(ctx,ally){
-    if(ally.avatar!==USER_KEY)return ally.avatar;
-    const card=linkedCard(ctx);return card?card.avatar:personaKey(activePersonaAvatar(ctx));
+function cardKit(ctx,card,element,enemy=false){
+    const known=bundledCharacterName(ctx,card);
+    // A former name match may have stored an edit under the old Traveler element key.
+    const override=kitOverrideFor(ctx,card.avatar,enemy?'':known,element)
+        ?? (!known&&!enemy?kitOverrideFor(ctx,card.avatar,baseName(card),element):undefined);
+    return mergeKit(defaultKit(known || card.name,{element,enemy,bundled:Boolean(known)}),override);
 }
 // The moveset a card or persona fights with, including the user's edits.
 export function kitForCard(ctx,card){
@@ -67,62 +73,95 @@ export function kitForCard(ctx,card){
         const linked=linkedCard(ctx,card.personaAvatar),element=props.element!=='None'?props.element:characterProperties(ctx,linked).element;
         // An enemy card you play keeps one moveset, edited as that enemy's; battles turn it into a character's.
         if(linked&&isEnemy(ctx,linked))return kitForCard(ctx,linked);
-        const base=linked?defaultKit(baseName(linked),{element}):{...travelerKit(element),name:card.name};
-        return mergeKit(base,kitOverrideFor(ctx,linked?.avatar || card.avatar,linked?baseName(linked):'Traveler',element));
+        if(linked)return cardKit(ctx,linked,element);
+        return mergeKit({...travelerKit(element),name:card.name},kitOverrideFor(ctx,card.avatar,'Traveler',element));
     }
-    return mergeKit(defaultKit(baseName(card),{element:props.element,enemy}),kitOverrideFor(ctx,card.avatar,enemy?'':baseName(card),props.element));
+    return cardKit(ctx,card,props.element,enemy);
 }
 export function kitForAlly(ctx,ally){
     if(ally.avatar!==USER_KEY)return kitForCard(ctx,cardByAvatar(ctx,ally.avatar));
     const element=allyElement(ctx,ally),card=linkedCard(ctx);
     // Playing an enemy card: its own moveset (with the edits saved for that card), turned into a character's.
     if(card&&isEnemy(ctx,card))return playableKit(kitForCard(ctx,card));
-    const base=card?defaultKit(baseName(card),{element}):{...travelerKit(element),name:ally.name};
-    return mergeKit(base,kitOverrideFor(ctx,kitKey(ctx,ally),card?baseName(card):'Traveler',element));
+    if(card)return cardKit(ctx,card,element);
+    const key=personaKey(activePersonaAvatar(ctx));
+    return mergeKit({...travelerKit(element),name:ally.name},kitOverrideFor(ctx,key,'Traveler',element));
 }
-export const battleKey=enemies=>[...new Set(enemies.map(e=>e.key))].sort().join('|') || 'none';
-export const duelKey=avatars=>`duel:${[...avatars].sort().join('|')}`;
+const battleKey=enemies=>[...new Set(enemies.map(e=>e.key))].sort().join('|') || 'none';
+const duelKey=avatars=>`duel:${[...avatars].sort().join('|')}`;
+const encounterKey=(foes,duel)=>{
+    const visit=battleKey(foes);
+    if(!duel?.length)return visit;
+    return duelKey(duel)+(foes.length?`:${visit}`:'');
+};
 // Enemies beaten in earlier rounds of this encounter, still owed their victory cards.
 export const unpaidEnemies=visit=>Object.values(visit?.enemies || {}).map(e=>e.spoils).filter(Boolean);
-const battleStore=(ctx,key)=>{const store=combatState(ctx);store.battles ??= {};return store.battles[key] ??= {round:1,units:{},summons:[]};};
+const deferredDrop=({name,card,element,maxHp})=>({name,card,element,maxHp,bossPaid:true});
+// The deck a battle deals from: the combat deck less the cards already played in earlier rounds of it.
+const withoutSpent=(deck,spent=[])=>{const left={...deck};for(const id of spent)if(left[id]>0&&!--left[id])delete left[id];return left;};
+const freshBattle=()=>({round:1,units:{},summons:[]});
+const battleStore=(ctx,key)=>{
+    const store=combatState(ctx);store.battles ??= {};
+    const saved=store.battles[key];
+    // Older versions kept a finished fight's effects after removing its active units and hand.
+    if(!saved||(!saved.active&&!saved.hand&&Object.hasOwn(saved,'supports')))store.battles[key]=freshBattle();
+    return store.battles[key];
+};
 // duel: party members the player fights on their own. They take the enemy side with their own HP.
 export function battleSnapshot(ctx,{portrait=()=>'',duel=null,includeEnemies=false}={}){
     const disabled=activeGroup(ctx)?.disabled_members || [];
-    const enemies=duel&&!includeEnemies?[]:activeEnemies(ctx).filter(e=>!disabled.includes(e.avatar)&&!duel?.includes(e.avatar)),key=duel?duelKey(duel)+(enemies.length?`:${battleKey(enemies)}`:''):battleKey(enemies),saved=battleStore(ctx,key);
+    const enemies=duel&&!includeEnemies?[]:activeEnemies(ctx).filter(e=>!disabled.includes(e.avatar)&&!duel?.includes(e.avatar)),key=encounterKey(enemies,duel),saved=battleStore(ctx,key);
     const units=[];
     // The Travelers' Burst art follows the element they resonate with.
     const travelerSplash=(name,element)=>{const file=burstSplashName(name,element);return file&&file!==name?new URL(`./assets/splash/${encodeURIComponent(file)}.webp`,import.meta.url).href:'';};
     for(const ally of duel?combatAllies(ctx).filter(a=>a.avatar===USER_KEY):combatAllies(ctx)){
-        const kit=kitForAlly(ctx,ally),m=partyMember(ctx,ally.avatar),keep=saved.units[ally.avatar] || {};
+        const kit=kitForAlly(ctx,ally),m=partyMember(ctx,ally.avatar),keep=saved.units[ally.avatar] || {},element=allyElement(ctx,ally);
         const card=ally.avatar===USER_KEY?linkedCard(ctx):cardByAvatar(ctx,ally.avatar);
-        const own=combatArt(ctx,ally.avatar===USER_KEY?personaCard(ctx):card);
-        units.push({id:ally.avatar,side:'party',name:m.name,card:card?.name || '',img:portrait(ctx,ally.avatar),circle:circularCharacterAvatar(ctx,ally.avatar===USER_KEY?personaCard(ctx):card) || portrait(ctx,ally.avatar),art:own.card || tcgArt(card?.name),customArt:Boolean(own.card),burstArt:own.burst || travelerSplash(card?baseName(card):'',allyElement(ctx,ally)),moveArt:own.moves,element:allyElement(ctx,ally),isUser:ally.avatar===USER_KEY,
-            hp:m.hp,maxHp:m.maxHp,shield:keep.shield || 0,energy:keep.energy ?? 0,maxEnergy:Math.max(1,Math.min(5,Number(kit.energy)||2)),aura:keep.aura || null,statuses:keep.statuses || [],evasion:Math.max(0,Math.min(90,Number(kit.evasion)||0)),kit});
+        const own=combatArt(ctx,ally.avatar===USER_KEY?personaCard(ctx):card),known=bundledCharacterName(ctx,card);
+        units.push({id:ally.avatar,side:'party',name:m.name,card:known,img:portrait(ctx,ally.avatar),circle:circularCharacterAvatar(ctx,ally.avatar===USER_KEY?personaCard(ctx):card) || portrait(ctx,ally.avatar),art:own.card || tcgArt(known),customArt:Boolean(own.card),burstArt:own.burst || travelerSplash(known,element),moveArt:own.moves,element,isUser:ally.avatar===USER_KEY,
+            hp:m.hp,maxHp:m.maxHp,shield:keep.shield || 0,energy:keep.energy ?? 0,maxEnergy:kit.resource?.max || Math.max(1,Math.min(5,Number(kit.energy)||2)),aura:keep.aura || null,statuses:keep.statuses || [],evasion:Math.max(0,Math.min(90,Number(kit.evasion)||0)),kit});
     }
     for(const avatar of duel || []){
-        const card=cardByAvatar(ctx,avatar),m=partyMember(ctx,avatar),element=characterProperties(ctx,card).element,kit=foeKit(kitForCard(ctx,card)),own=combatArt(ctx,card);
-        units.push({id:avatar,side:'enemy',duel:true,name:m.name,card:card?.name || '',img:portrait(ctx,avatar),circle:circularCharacterAvatar(ctx,card) || portrait(ctx,avatar),art:own.card || tcgArt(card?.name),customArt:Boolean(own.card),burstArt:own.burst || travelerSplash(baseName(card),element),moveArt:own.moves,element:element==='None'?'Physical':element,
-            hp:m.hp,maxHp:m.maxHp,shield:0,energy:0,maxEnergy:0,aura:null,statuses:[],cooldowns:{},enraged:false,usedRage:false,intent:null,armor:0,armorBreak:'',weakTo:'',evasion:Number(kit.evasion)||0,kit,visit:'duel'});
+        const card=cardByAvatar(ctx,avatar),m=partyMember(ctx,avatar),element=characterProperties(ctx,card).element,kit=foeKit(kitForCard(ctx,card)),own=combatArt(ctx,card),known=bundledCharacterName(ctx,card);
+        const keep=saved.units[avatar];
+        units.push({id:avatar,side:'enemy',duel:true,name:m.name,card:known,img:portrait(ctx,avatar),circle:circularCharacterAvatar(ctx,card) || portrait(ctx,avatar),art:own.card || tcgArt(known),customArt:Boolean(own.card),burstArt:own.burst || travelerSplash(known,element),moveArt:own.moves,element:element==='None'?'Physical':element,
+            hp:m.hp,maxHp:m.maxHp,shield:keep?.shield || 0,energy:0,maxEnergy:0,aura:keep?.aura || null,statuses:keep?.statuses || [],
+            cooldowns:structuredClone(keep?.cooldowns || {}),enraged:Boolean(keep?.enraged),usedRage:Boolean(keep?.usedRage),
+            intent:keep?.intent || null,armor:0,armorBreak:'',weakTo:'',evasion:Number(kit.evasion)||0,kit,visit:'duel'});
     }
     for(const e of enemies){
-        const card=cardByAvatar(ctx,e.avatar),kit=kitForCard(ctx,card),keep=saved.units[e.avatar],own=characterProperties(ctx,card).element,art=combatArt(ctx,card);
+        const card=cardByAvatar(ctx,e.avatar),kit=kitForCard(ctx,card),keep=saved.units[e.avatar],own=characterProperties(ctx,card).element,art=combatArt(ctx,card),known=bundledCharacterName(ctx,card);
         // An element chosen in the Moveset editor wins over the card's.
-        units.push({id:e.avatar,side:'enemy',name:card?.name || 'Enemy',card:card?.name || '',img:portrait(ctx,e.avatar),circle:card?circularCharacterAvatar(ctx,card) || portrait(ctx,e.avatar):'',art:art.card || tcgArt(card?.name),customArt:Boolean(art.card),burstArt:art.burst,moveArt:art.moves,element:kit.custom&&kit.element || (own==='None'?'Physical':own),
-            hp:e.hp,maxHp:e.maxHp,shield:keep?keep.shield || 0:Number(kit.shield)||0,energy:0,maxEnergy:0,aura:keep?.aura || null,statuses:keep?.statuses || [],cooldowns:structuredClone(keep?.cooldowns || {}),enraged:Boolean(keep?.enraged),usedRage:Boolean(keep?.usedRage),intent:keep?.intent || null,
+        units.push({id:e.avatar,side:'enemy',name:card?.name || 'Enemy',card:known,img:portrait(ctx,e.avatar),circle:card?circularCharacterAvatar(ctx,card) || portrait(ctx,e.avatar):'',art:art.card || tcgArt(known),customArt:Boolean(art.card),burstArt:art.burst,moveArt:art.moves,element:kit.custom&&kit.element || (own==='None'?'Physical':own),
+            hp:e.hp,maxHp:e.maxHp,shield:keep?.shield ?? (Number(kit.shield)||0),energy:0,maxEnergy:0,aura:keep?.aura || null,statuses:keep?.statuses || [],cooldowns:structuredClone(keep?.cooldowns || {}),enraged:Boolean(keep?.enraged),usedRage:Boolean(keep?.usedRage),intent:keep?.intent || null,
             armor:keep?.armor ?? (Number(kit.armor)||0),armorBreak:kit.armorBreak || '',weakTo:kit.weakTo || '',evasion:Number(kit.evasion)||0,kit,visit:e.key});
         // A second form taken earlier in this encounter (La Signora's Crimson Witch of Embers) lasts for the rest of it.
         if(e.form&&applyForm(units.at(-1)))units.at(-1).art=formArt(units.at(-1).kit.transform.art) || units.at(-1).art;
     }
     // Elemental enemies enter with their own element applied (see innateAura).
     for(const u of units)if(u.hp>0&&innateAura(u)&&!auraList(u.aura).length)u.aura={element:innateAura(u),elements:[innateAura(u)]};
-    const state={key,duel:Boolean(duel),round:saved.round || 1,units,summons:structuredClone(saved.summons || []),fields:structuredClone(saved.fields || []),supports:structuredClone(saved.supports || []),supportSeq:saved.supportSeq || 0,difficulty:combatDifficulty(ctx),bag:{...partyDeck(ctx)}};
+    const state={key,duel:Boolean(duel),visit:enemies[0]?.key || saved.visit,duelSpoils:structuredClone(saved.duelSpoils || []),round:saved.round || 1,units,summons:structuredClone(saved.summons || []),fields:structuredClone(saved.fields || []),supports:structuredClone(saved.supports || []),supportSeq:saved.supportSeq || 0,difficulty:combatDifficulty(ctx),bag:withoutSpent(partyDeck(ctx),saved.spent)};
     // Genius Invokation's table: each side's active character, the cards in hand and who acts first.
     // A new fight (no saved active character) begins with the coin toss, the starting hand and a choice of character.
     const pick=(sideName,id)=>units.some(u=>u.side===sideName&&u.id===id&&u.hp>0)?id:null;
     state.active={party:pick('party',saved.active?.party),enemy:pick('enemy',saved.active?.enemy)};
     state.fresh=!saved.active?.party;
     // Cards a skill created stay in hand between rounds of the fight; the rest must still be in the bag.
-    const bag={...state.bag};state.hand=(saved.hand || []).filter(id=>!ITEMS[id]&&CARD_DEFS[id]?.generated || bag[id]>0&&bag[id]--);
+    const bag={...state.bag};
+    const available=id=>CARD_DEFS[id]?.generated || bag[id]>0&&bag[id]--;
+    state.hand=(saved.hand || []).filter(available);
+    if(Array.isArray(saved.deck)){
+        state.deck=saved.deck.filter(available);
+        // Newly earned or selected copies join the pile without disturbing existing positions
+        // or returning cards discarded earlier in this fight.
+        if(saved.deckStock){
+            const added=Object.keys(bag).flatMap(id=>{
+                const count=Math.min(bag[id],Math.max(0,state.bag[id]-(saved.deckStock[id] || 0)));
+                return Array(count).fill(id);
+            });
+            state.deck.push(...shuffleDeck(added));
+        }
+    }
     state.team=structuredClone(saved.team || {});
     state.first=saved.first==='enemy'?'enemy':'party';
     state.resonance=resonanceOf(units);
@@ -133,7 +172,7 @@ export function battleSnapshot(ctx,{portrait=()=>'',duel=null,includeEnemies=fal
     return state;
 }
 // Writes a resolved round back. Refuses if anyone's HP changed while the round was being played.
-export function commitRound(ctx,before,result,id,{items=[],loot=[]}={}){
+export function commitRound(ctx,before,result,id,{items=[],loot=[],duelDrops=[]}={}){
     const store=combatState(ctx);if(store.events.some(e=>e.id===id))return null;
     const party=partyStore(ctx);
     for(const u of before.units){
@@ -150,36 +189,49 @@ export function commitRound(ctx,before,result,id,{items=[],loot=[]}={}){
             if(entry.defeated){
                 defeated.push(u.id);clearEnemy(ctx,store.visits[u.visit].locationId,u.id);
                 // Its cards wait for the victory, so keep what the roll needs: the card may be gone by then.
-                if(!result.victory&&!result.fled)entry.spoils={name:u.name,card:u.card,element:u.element,maxHp:u.maxHp,bossPaid:true};
+                if(!result.victory&&!result.fled&&!result.wiped)entry.spoils=deferredDrop(u);
             }
         }
         saved.units[u.id]={shield:u.shield || 0,energy:u.energy || 0,aura:u.aura || null,statuses:u.statuses || [],cooldowns:u.cooldowns,enraged:u.enraged,usedRage:u.usedRage,intent:u.intent || null,armor:u.armor};
         // Fled enemies leave this visit but stay in the location's pool for later visits.
         if(result.fled&&u.side==='enemy'&&!u.duel&&u.hp>0)store.visits[u.visit].enemies[u.id].fled=true;
     }
-    // The fight is over: what was owed has been paid, or was left behind by running away.
-    if(result.victory||result.fled)for(const entry of Object.values(store.visits[before.key]?.enemies || {}))delete entry.spoils;
-    saved.round=after.round;saved.summons=after.summons;saved.fields=after.fields || [];saved.team=after.team || {};saved.supports=after.supports || [];saved.supportSeq=after.supportSeq || 0;
     const over=result.victory||result.fled||result.wiped;
-    // Weapons, Artifacts and supports last one fight: the next one starts without them.
-    if(over){
-        delete saved.active;delete saved.hand;delete saved.first;delete saved.team;saved.supports=[];
-        for(const unit of Object.values(saved.units))unit.statuses=(unit.statuses || []).filter(s=>!s.slot);
+    // A mixed duel can outlast its last enemy. Keep its visit until the battle ends.
+    if(over)for(const entry of Object.values(store.visits[before.visit || before.key]?.enemies || {}))delete entry.spoils;
+    // Fight effects and spent cards expire together. Journey HP, loot and defeated enemies are stored separately.
+    if(over)delete store.battles[before.key];
+    else{
+        if(before.visit)saved.visit=before.visit;
+        if(duelDrops.length)saved.duelSpoils=[...(saved.duelSpoils || []),...duelDrops.map(deferredDrop)];
+        saved.round=after.round;saved.summons=after.summons;saved.fields=after.fields || [];saved.team=after.team || {};saved.supports=after.supports || [];saved.supportSeq=after.supportSeq || 0;
+        saved.spent=[...(saved.spent || []),...items.filter(id=>ITEMS[id])];
+        saved.active={...(result.active || after.active || {})};saved.hand=[...(result.hand || [])];saved.first=result.first || 'party';
+        if(Array.isArray(result.deck)){
+            saved.deck=[...result.deck];
+            saved.deckStock=withoutSpent(before.bag,items);
+            if(saved.team.party)delete saved.team.party.deckAdds;
+        }
+        if(before.duel&&defeated.length){
+            // The next round is selected from the surviving opponents. Carry the same round,
+            // effects and spent cards across the new roster, including a boss left on its own.
+            const survivors=after.units.filter(u=>u.side==='enemy'&&u.hp>0);
+            const nextKey=encounterKey(survivors.filter(u=>!u.duel).map(u=>({key:u.visit})),survivors.filter(u=>u.duel).map(u=>u.id));
+            if(nextKey!==before.key){
+                store.battles[nextKey]=saved;
+                delete store.battles[before.key];
+            }
+        }
     }
-    else{saved.active={...(result.active || after.active || {})};saved.hand=[...(result.hand || [])];saved.first=result.first || 'party';}
     // Only the whole party falling loses a fight now. Anyone still down when it is won or escaped comes to with 1 HP.
     if(result.victory||result.fled)for(const u of after.units)if(u.side==='party'&&!u.duel&&u.hp<=0&&u.isUser)party[u.id].hp=1;
-    const bag=partyBag(ctx),deck=partyDeck(ctx),seen=combatState(ctx).deckBag;
-    // A card played leaves the deck, the bag and the snapshot together; loot is then matched into the deck.
-    for(const id of items){
-        if(bag[id]>0)bag[id]--;if(bag[id]===0)delete bag[id];
-        if(deck[id]>0)deck[id]--;if(deck[id]===0)delete deck[id];
-        if(seen[id]>0)seen[id]--;if(seen[id]===0)delete seen[id];
-    }
+    // Played cards are not used up: they return to the bag. Loot joins it and is matched into the deck.
+    const bag=partyBag(ctx);partyDeck(ctx);
     addToBag(bag,loot);partyDeck(ctx);
     const fled=result.fled?after.units.filter(u=>u.side==='enemy'&&!u.duel&&u.hp>0).map(u=>u.id):[];
     const event={id,kind:result.fled?'flee':'round',key:before.key,round:before.round,defeated,downed,fled,victory:result.victory,stats:result.stats,items,loot,...(before.duel?{duel:true}:{})};
     store.events.push(event);
+    if(result.wiped)store.pendingDefeat=id;
     if(store.events.length>200)store.events.splice(0,store.events.length-200);
     return event;
 }
@@ -221,7 +273,7 @@ export function roundNarration(before,result){
             case 'switch':if(e.quiet)break;flush();lines.push(e.side==='party'?`${name(e.to)} stepped forward${e.forced&&!e.defeated?' (knocked back by Overloaded)':''}.`:`${name(e.to)} took the front${e.forced&&!e.defeated?' after Overloaded':''}.`);break;
             case 'end-round':flush();lines.push(e.side==='party'?'The party ended its round.':'The enemies ended their round.');break;
             case 'dispel':extra.push(`dispelled ${e.name}`);break;
-            case 'field':if(e.name)extra.push(`created ${e.name==='Dendro Core'?'a Dendro Core':'a Catalyzing Field'}`);break;
+            case 'field':if(e.name)extra.push(`created ${e.name==='Electric Shock'?'Electric Shock':`a ${e.name}`}`);break;
             case 'flee':{flush();const foes=list(before.units.filter(u=>u.side==='enemy'&&u.hp>0).map(u=>u.name));lines.push(e.success?`The party fled from ${foes}.`:`The party tried to flee from ${foes} but could not get away.`);break;}
         }
     }

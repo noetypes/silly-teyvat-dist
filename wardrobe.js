@@ -25,7 +25,7 @@ import {mountStarterDeck} from './starter-decks.js';
 import {createMachine} from './machine.js';
 import {baseName} from './card-name.js';
 import {mountCardProfile,createCardProfileAdapter} from './card-profile.js';
-import {cardByAvatar} from './card-index.js';
+import {cardByAvatar,cardsByName} from './card-index.js';
 const KEY = 'genshin_dialogue_ui';
 export const expressionLabels = 'admiration amusement anger annoyance approval caring confusion curiosity desire disappointment disapproval disgust embarrassment excitement fear gratitude grief joy love nervousness optimism pride realization relief remorse sadness surprise neutral'.split(' ');
 export function validFolder(value) {
@@ -137,7 +137,7 @@ const ROSTER_ORDER={
 };
 export function mountWardrobe({host, getContext, onChange = async () => {}, onMediaChange = () => {}, previewAudio = async () => {}, previewCG = async () => {}, mediaAdapter = createMediaAdapter(getContext), adapter = createWardrobeAdapter(getContext), personaAdapter = createPersonaAdapter(getContext), cardAdapter = createCardProfileAdapter(getContext)}) {
     const dialog = document.createElement('dialog'); dialog.id = 'gi-wardrobe'; dialog.dataset.tab = 'attributes'; dialog.tabIndex = -1;
-    dialog.setAttribute('aria-labelledby', 'gi-wardrobe-title'); dialog.tabIndex = -1;
+    dialog.setAttribute('aria-labelledby', 'gi-wardrobe-title');
     dialog.innerHTML = `<header><div><h2 id="gi-wardrobe-title">Character Customization</h2></div><button type="button" data-w="close" aria-label="Close Character Customization">×</button></header>
         <div class="gi-roster-tools"><input type="search" id="gi-character-search" placeholder="Search characters" aria-label="Search characters" autocomplete="off" maxlength="80"><label class="gi-check gi-roster-filter"><input type="checkbox" id="gi-hide-non-genshin">Hide non-Genshin</label><div class="gi-roster-view" role="group" aria-label="Filter and sort characters"><label>Type<select data-roster="type"><option value="">All</option><option value="playable">Playable</option><option value="npc">NPC</option><option value="enemy">Enemy</option></select></label><label>Element<select data-roster="element"><option value="">All</option>${[...ELEMENTS,'None'].map(e=>`<option>${e}</option>`).join('')}</select></label><label>Body<select data-roster="body"><option value="">All</option><option value="small">Small</option><option value="medium">Medium</option><option value="tall">Tall</option><option value="unknown">Unspecified</option></select></label><label>Gender<select data-roster="gender"><option value="">All</option><option value="female">Female</option><option value="male">Male</option><option value="unknown">Unspecified</option></select></label><label>Region<select data-roster="region"><option value="">All</option></select></label><label>Sort<select data-roster="sort"><option value="">Party first</option><option value="name">Name</option><option value="element">Element</option><option value="body">Body type</option><option value="region">Region</option><option value="type">Type</option></select></label><button type="button" class="gi-roster-reset" hidden>Reset</button><output class="gi-roster-count" aria-live="polite"></output></div></div><nav class="gi-roster" aria-label="Choose a character"></nav>
         <div class="gi-wardrobe-body"><section class="gi-wardrobe-preview"><img alt="Selected sprite preview" hidden><h3></h3><p class="gi-outfit-caption"></p></section>
@@ -146,7 +146,7 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         <label>Character scale (%)<input id="gi-character-scale" type="number" min="10" max="300" step="1" value="100"></label>
         <label class="gi-check"><input id="gi-manual-position" type="checkbox">Set this character’s horizontal position</label><label>Horizontal position (% of screen)<input id="gi-character-x" type="number" min="0" max="100" step="1" value="50"></label>
         <label>Raise from bottom (% of screen)<input id="gi-character-y" type="number" min="-40" max="50" step="1" value="0"></label>
-        </details><nav class="gi-wardrobe-tabs" aria-label="Character Customization section"><button type="button" data-w="tab-attributes" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17c.8-2 2-3 3.5-3s2.7 1 3.5 3M15 10h4M15 14h3"/></svg><span>Profile</span></button><button type="button" data-w="tab-weapon" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M12 8v7M8 11h8M9.5 21l2.5-6 2.5 6M3 21h18"/></svg><span>Staging</span></button><button type="button" data-w="tab-sprites" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.3 2.1 2 3.5 2s2.5-.7 3.5-2"/><path d="M9 9.5h.01M15 9.5h.01"/></svg><span>Expressions</span></button><button type="button" data-w="tab-cgs" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="m21 15-5-5-8 9"/></svg><span>Scenes</span></button><button type="button" data-w="tab-outfits" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3 4 6l2 4 2-1v12h8V9l2 1 2-4-4-3c-.6 1.6-2.2 2.6-4 2.6S8.6 4.6 8 3Z"/></svg><span>Outfits</span></button></nav><div data-panel="sprites"><label for="gi-outfit">Sprite set</label><div class="gi-wardrobe-row"><select id="gi-outfit"></select><button type="button" data-w="equip">Use set</button></div>
+        </details><nav class="gi-wardrobe-tabs" aria-label="Character Customization section"><button type="button" data-w="tab-attributes" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17c.8-2 2-3 3.5-3s2.7 1 3.5 3M15 10h4M15 14h3"/></svg><span>Profile</span></button><button type="button" data-w="tab-weapon" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M12 8v7M8 11h8M9.5 21l2.5-6 2.5 6M3 21h18"/></svg><span>Staging</span></button><button type="button" data-w="tab-sprites" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.3 2.1 2 3.5 2s2.5-.7 3.5-2"/><path d="M9 9.5h.01M15 9.5h.01"/></svg><span>Expressions</span></button><button type="button" data-w="tab-cgs" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="m21 15-5-5-8 9"/></svg><span>Scenes</span></button><button type="button" data-w="tab-outfits" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3 4 6l2 4 2-1v12h8V9l2 1 2-4-4-3c-.6 1.6-2.2 2.6-4 2.6S8.6 4.6 8 3Z"/></svg><span>Outfits</span></button></nav><div data-panel="sprites"><label for="gi-outfit">Sprite set</label><div class="gi-wardrobe-row"><select id="gi-outfit"></select><button type="button" data-w="equip">Equip set</button></div>
         <p class="gi-current-outfit"></p>
         <div class="gi-wardrobe-row gi-set-tools" role="group" aria-label="Manage sprite sets"><button type="button" data-w="set-new">New set</button><button type="button" data-w="set-rename">Rename</button><button type="button" data-w="set-delete">Delete</button></div>
         <div class="gi-set-editor" hidden><label class="gi-set-name-row"><span class="gi-set-editor-title"></span><input id="gi-set-editor-name" maxlength="80" autocomplete="off"></label><label class="gi-check gi-set-copy-row"><input type="checkbox" id="gi-set-copy">Start from a copy of the selected set</label><p class="gi-set-editor-note"></p><div class="gi-wardrobe-row"><button type="button" data-w="set-confirm">Create set</button><button type="button" data-w="set-forget" hidden>Remove from list</button><button type="button" data-w="set-delete-files" hidden>Delete set and sprites</button><button type="button" data-w="set-cancel">Cancel</button></div></div>
@@ -188,7 +188,16 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
     const $ = sel => dialog.querySelector(sel);
     const spriteTrustUI=mountHeartInput({input:$('#gi-sprite-trust'),signal:abort.signal}),cgTrustUI=mountHeartInput({input:$('#gi-cg-required-trust'),signal:abort.signal});
     let character, sets = [], sprites = [], selected, selectedCG, tab = 'attributes', backup, revision = 0, opener,personaRefreshPending=false;
-    const status = text => { const p=$('footer p'); p.textContent = text; p.classList.remove('gi-toast'); void p.offsetWidth; p.classList.add('gi-toast'); };
+    const status = text => {
+        const p=$('footer p');
+        if(p.textContent!==text)p.textContent = text;
+        const had=p.classList.contains('gi-toast');
+        p.classList.remove('gi-toast');
+        if(text){
+            if(had)requestAnimationFrame(()=>{if(p.isConnected&&p.textContent===text)p.classList.add('gi-toast');});
+            else p.classList.add('gi-toast');
+        }
+    };
     const propertiesPanel=document.createElement('details');propertiesPanel.className='gi-card-properties';$('.gi-character-staging').before(propertiesPanel);
     const propertiesUI=mountCharacterProperties({panel:propertiesPanel,getContext,getCharacter:()=>character,status,onChange:()=>{startingTrustUI.refresh();giftTrustUI.refresh();starterDeckUI.refresh();paintElement();onChange(character,{classification:true});}});
     const trustPanel=document.createElement('details');trustPanel.className='gi-card-properties gi-start-trust';propertiesPanel.after(trustPanel);
@@ -218,7 +227,7 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         characterSelect.insertAdjacentHTML('beforeend',keyCap('character-next','E','Next character'));header.insertBefore(characterSelect,header.lastElementChild);
         const rail=document.createElement('div');rail.className='gi-cs-rail';rail.append($('.gi-wardrobe-tabs'));body.prepend(rail);
         // Keep preview metadata for its existing updates without repeating it above the editor.
-        const side=document.createElement('div');side.className='gi-cs-side';side.innerHTML='<div class="gi-cs-identity" hidden></div><div class="gi-cs-actions"></div>';
+        const side=document.createElement('div');side.className='gi-cs-side';side.innerHTML='<div class="gi-cs-identity" hidden></div>';
         side.firstElementChild.append($('.gi-wardrobe-preview h3'),$('.gi-outfit-caption'));controls.before(side);side.firstElementChild.after(controls);
         dialog.insertAdjacentHTML('afterbegin','<div class="gi-cs-sky" aria-hidden="true"><i class="gi-cs-nebula gi-cs-nebula-shade"></i><i class="gi-cs-nebula gi-cs-nebula-far"></i><i class="gi-cs-nebula gi-cs-nebula-near"></i><canvas></canvas></div>');
         body.insertAdjacentHTML('afterend',`<canvas class="gi-cs-motes" aria-hidden="true"></canvas><section id="gi-character-browser" class="gi-cs-archive" role="dialog" aria-modal="true" aria-label="All characters" hidden><div class="gi-cs-archive-top"><div class="gi-cs-archive-title">All characters</div><button type="button" class="gi-cs-archive-close" data-w="archive-close" aria-label="Close character list">×</button></div><p class="gi-roster-empty" hidden>No matching characters. Try another search or reset the filters.</p><div class="gi-cs-archive-grid"></div></section>`);
@@ -264,7 +273,7 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
     }
     for(const strip of dialog.querySelectorAll('header .gi-roster, .gi-wardrobe-tabs, .gi-roster-view, .gi-wardrobe-controls'))edgeHints(strip);
     {
-        const refit=()=>{fitRoster();centreSelectedFace();},sizes=new ResizeObserver(refit),faces=new MutationObserver(refit);
+        const refit=()=>{fitRoster();centreSelectedFace('instant');},sizes=new ResizeObserver(refit),faces=new MutationObserver(refit);
         sizes.observe($('header'));faces.observe($('header .gi-roster'),{childList:true});
         abort.signal.addEventListener('abort',()=>{sizes.disconnect();faces.disconnect();},{once:true});
     }
@@ -292,16 +301,20 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
     }
     function expectArrival(){arrival=true;dialog.classList.remove('gi-cs-arrive');}
     const movesetEditor=document.createElement('section');$('[data-panel="moveset"]').append(movesetEditor);
-    const movesetUI=mountMovesetEditor({panel:movesetEditor,getContext,getCharacter:()=>character,status,onElementChange:()=>{combatArtUI.refresh();propertiesUI.refresh();paintElement();onChange(character,{classification:true});},onHealthChange:()=>onChange(character,{classification:true})});
+    const movesetUI=mountMovesetEditor({panel:movesetEditor,getContext,getCharacter:()=>character,status,onElementChange:()=>{combatArtUI.refresh();propertiesUI.refresh();paintElement();onChange(character,{classification:true});},onHealthChange:()=>onChange(character,{classification:true}),onKitChange:()=>combatArtUI.refresh()});
     const artPanel=document.createElement('section');$('[data-panel="moveset"]').append(artPanel,deckPanel);deckPanel.classList.add('gi-editor-disclosure');
     const combatArtUI=mountCombatArtEditor({panel:artPanel,getContext,getCharacter:()=>character,adapter:mediaAdapter,status});
-    movesetEditor.addEventListener('click',event=>{if(event.target.closest('[data-save-kit],[data-reset-kit]'))setTimeout(()=>combatArtUI.refresh());},{signal:abort.signal});
     const burstPanel=document.createElement('section');$('[data-panel="moveset"]').append(burstPanel);
     disclosure(burstPanel,'Elemental Burst audio');
     const burstAudioUI=mountBurstAudioEditor({panel:burstPanel,getContext,getCharacter:()=>character,adapter:mediaAdapter,previewAudio,status});
     // A persona that plays a character card shares that card's sprites and sets.
     const regKey = c => c?.isPersona ? (linkedCardAvatar(getContext(), c.personaAvatar) || c.avatar) : c?.avatar;
-    const origFolder = c => c.isPersona ? (linkedCard(getContext(), c.personaAvatar)?.name ?? personaFolder(c.personaAvatar)) : baseName(c);
+    const origFolder = c => {
+        if (!c.isPersona) return baseName(c);
+        const card = linkedCard(getContext(), c.personaAvatar);
+        return card ? baseName(card) : personaFolder(c.personaAvatar);
+    };
+    const rosterKey = c => c ? (c.isPersona ? `persona:${c.personaAvatar || c.avatar}` : c.avatar) : '';
     const folder = () => $('#gi-outfit').value;
     // The character's own folder is listed as Original until renamed. Its entry in the set registry
     // only carries that name, or hidden when it was removed from the list.
@@ -314,7 +327,8 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
     const registry = () => {
         const prefs = getContext().extensionSettings[KEY]; prefs.outfits ??= {}; return prefs.outfits;
     };
-    function makeButton(text, click) { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', click, {signal:abort.signal}); return b; }
+    // Ephemeral buttons are replaced on redraw; omit the dialog's lifetime AbortSignal so discarded nodes can be GC'd.
+    function makeButton(text, click) { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; if (click) b.addEventListener('click', click); return b; }
     function currentFolder() {
         if(character.isPersona)return personaSpriteSettings(getContext(),character.personaAvatar).folder;
         return getContext().extensionSettings.expressionOverrides?.find(x => x.name === character.avatar.replace(/\.[^.]+$/, ''))?.path || character.name;
@@ -364,7 +378,8 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
             if (trimmer.generation !== generation || img.dataset.art !== path) return;
             applyCrop(img, better);
         });
-        const crop = mediaSettings(getContext()).trimSprites === false ? Promise.resolve(null) : trimmer.trim(spriteFolder, path, { refine, viewBox: supportsViewBox(), dims: img.complete && img.naturalWidth && img.getAttribute('src') === path ? `${img.naturalWidth}x${img.naturalHeight}` : undefined });
+        const loaded = img.complete && img.naturalWidth && img.getAttribute('src') === path;
+        const crop = mediaSettings(getContext()).trimSprites === false ? Promise.resolve(null) : trimmer.trim(spriteFolder, path, { refine, viewBox: supportsViewBox(), dims: loaded ? `${img.naturalWidth}x${img.naturalHeight}` : undefined, image: loaded ? img : null });
         crop.catch(() => null).then(async trimmed => {
             if (trimmer.generation !== generation || !img.isConnected || img.dataset.art !== path || img.getAttribute('src') !== path) return;
             if (trimmed) applyCrop(img, trimmed);
@@ -424,7 +439,7 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         for(const file of selectedCG?.audio || []){
             const row=document.createElement('div');row.className='gi-wardrobe-row';
             const label=document.createElement('label');label.className='gi-check';const loop=document.createElement('input');loop.type='checkbox';loop.checked=Boolean(file.loop);loop.setAttribute('aria-label',`Loop ${file.name}`);
-            loop.addEventListener('change',()=>{file.loop=loop.checked;getContext().saveSettingsDebounced();},{signal:abort.signal});label.append(loop,'Loop');
+            loop.addEventListener('change',()=>{file.loop=loop.checked;getContext().saveSettingsDebounced();});label.append(loop,'Loop');
             row.append(makeButton(`Play ${file.name}`,()=>previewAudio([file]).catch(e=>status(e.message))),label,makeButton('Unlink',()=>{selectedCG.audio.splice(selectedCG.audio.indexOf(file),1);getContext().saveSettingsDebounced();renderCGAudio();}));list.append(row);
         }
         if(!list.children.length)list.textContent='No CG audio assigned.';
@@ -467,12 +482,13 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         }
     }
     function saveNeeds(message){getContext().saveSettingsDebounced();renderCGNeeds();onMediaChange();status(message);}
+    const lowerName=s=>String(s ?? '').toLocaleLowerCase();
     function addNeed(kind){
         if(!selectedCG)return status('Select a scene first.');
         const ctx=getContext(),key=NEEDS[kind];let id;
         if(kind==='people'){
             const input=$('#gi-cg-need-character'),name=input.value.trim().toLocaleLowerCase();if(!name)return status('Type a character name first.');
-            const card=(ctx.characters || []).find(c=>c.name?.toLocaleLowerCase()===name&&c.avatar!==character?.avatar);
+            const card=cardsByName(ctx,name,lowerName).find(c=>c.avatar!==character?.avatar);
             if(!card)return status(`No other character card is named ${input.value.trim()}.`);
             id=card.avatar;input.value='';
         }else{id=$('#gi-cg-need-location').value;if(!id)return status('Choose a location first.');}
@@ -495,21 +511,21 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         }));
         $('.gi-cg-grid').append(addTile('add-blank-cg','Add scene'));
         selectedCG = cgs().find(c=>c.id===selectedCG?.id);
-        if(selectedCG)chooseCG(selectedCG);else{renderCGAudio();renderCGNeeds();showCGVideo(null);$('.gi-cg-video-tools').hidden=true;$('.gi-cg-details').hidden=true;$('.gi-cg-audio-tools').closest('details').hidden=true;}
+        if(selectedCG)chooseCG(selectedCG);else{$('#gi-cg-label').value='';$('#gi-cg-description').value='';$('#gi-cg-classifications').value='';renderCGAudio();renderCGNeeds();showCGVideo(null);$('.gi-cg-video-tools').hidden=true;$('.gi-cg-details').hidden=true;$('.gi-cg-audio-tools').closest('details').hidden=true;}
     }
     // Match the game's element / character breadcrumb; unaligned cards show only their name.
-    function paintTitle(){
+    function paintTitle(relayout = true){
         const element=character?characterProperties(getContext(),character).element:'None';
         const name=character?.name || 'Characters';
         // The crest names the element, so the heading carries only the character's name.
         const emblem=$('.gi-cs-emblem');
         if(emblem){if(element==='None'){emblem.setAttribute('aria-hidden','true');emblem.removeAttribute('role');emblem.removeAttribute('aria-label');}else{emblem.removeAttribute('aria-hidden');emblem.setAttribute('role','img');emblem.setAttribute('aria-label',element);}}
         $('#gi-wardrobe-title').textContent=name;$('#gi-wardrobe-title').title=element==='None'?name:`${element} · ${name}`;
-        if(dialog.open){fitRoster();centreSelectedFace();}
+        if(relayout&&dialog.open){fitRoster();centreSelectedFace();}
     }
-    function paintElement(){
+    function paintElement(relayout = true){
         const element=character?characterProperties(getContext(),character).element:'None';
-        dialog.dataset.element=element;$('.gi-cs-emblem').innerHTML=elementCrest(element);backdrop.setElement(element);paintTitle();
+        dialog.dataset.element=element;$('.gi-cs-emblem').innerHTML=elementCrest(element);backdrop.setElement(element);paintTitle(relayout);
     }
     // The stage opens on the whole figure; two steps move in on the face, and a third returns to the whole figure.
     function setZoom(level){
@@ -556,33 +572,38 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         nameMeasure??=document.createElement('canvas').getContext('2d');nameMeasure.font=getComputedStyle(name).font;
         return Math.ceil(nameMeasure.measureText('Aether').width);
     }
-    function centreSelectedFace(){
+    function centreSelectedFace(behavior='smooth'){
         const strip=$('.gi-roster'),face=strip.querySelector('button[aria-pressed="true"]');if(!face)return;
         const left=strip.scrollLeft+face.getBoundingClientRect().left-strip.getBoundingClientRect().left-(strip.clientWidth-face.offsetWidth)/2;
-        strip.scrollTo({left,top:0,behavior:'smooth'});
+        strip.scrollTo({left,top:0,behavior});
     }
     function switchTab(next) {
         if(next!==tab&&dialog.open)replay(dialog,'gi-cs-sweep');
         const changedTab=next!==tab;
         tab=next;dialog.dataset.tab=tab;for(const panel of dialog.querySelectorAll('[data-panel]'))panel.hidden=panel.dataset.panel!==tab;
-        if(changedTab)$('.gi-wardrobe-controls').scrollTop=0;
-        paintTitle();$('.gi-wardrobe-controls').classList.remove('gi-panel-in');void $('.gi-wardrobe-controls').offsetWidth;$('.gi-wardrobe-controls').classList.add('gi-panel-in');
+        if(changedTab){
+            const controls=$('.gi-wardrobe-controls');controls.scrollTop=0;
+            paintTitle(false);controls.classList.remove('gi-panel-in');void controls.offsetWidth;controls.classList.add('gi-panel-in');
+        }else{
+            paintTitle(false);
+        }
         for(const button of dialog.querySelectorAll('.gi-wardrobe-tabs button')){
             const active=button.dataset.w===`tab-${tab}`;button.setAttribute('aria-pressed',String(active));
-            if(active&&dialog.open)button.scrollIntoView({block:'nearest',inline:'nearest'});
+            if(changedTab&&active&&dialog.open)button.scrollIntoView({block:'nearest',inline:'nearest'});
         }
         if(!ready())return;
         if(tab==='moveset'){movesetUI.refresh();combatArtUI.refresh();burstAudioUI.refresh();}
         $('.gi-cs-identity h3').textContent=character?.name || '';
-        if(tab==='cgs'){renderCGs();if(!selectedCG&&cgs().length)chooseCG(cgs()[0]);else if(!selectedCG){$('.gi-wardrobe-preview img').hidden=true;$('.gi-outfit-caption').textContent='Scene artwork';}const n=cgs().filter(cg=>cg.path).length;status(n?`${n} scene ${n===1?'artwork':'artworks'} for ${character?.name || 'this character'}.`:`No scene artwork for ${character?.name || 'this character'}.`);}
-        else if(selected)chooseSprite(selected);
+        if(tab==='cgs'){arrival=false;renderCGs();if(!selectedCG&&cgs().length)chooseCG(cgs()[0]);else if(!selectedCG){$('.gi-wardrobe-preview img').hidden=true;$('.gi-outfit-caption').textContent='Scene artwork';}const n=cgs().filter(cg=>cg.path).length;status(n?`${n} scene ${n===1?'artwork':'artworks'} for ${character?.name || 'this character'}.`:`No scene artwork for ${character?.name || 'this character'}.`);}
+        else if(selected){if(selected.blank)arrival=false;chooseSprite(selected);}
+        else arrival=false;
         if(changedTab&&tab!=='cgs'&&!selected?.blank)status(sprites.length?`${sprites.length} sprites · ${$('#gi-outfit').selectedOptions[0]?.textContent || folder()}`:'No sprites yet. Open Expressions to add images.');
     }
     function placeholder(symbol='◇') {
         const art=document.createElement('span');art.className='gi-slot-placeholder';art.textContent=symbol;art.setAttribute('aria-hidden','true');return art;
     }
     function addTile(action,label) {
-        const button=makeButton('',()=>{});button.className='gi-add-tile';button.dataset.w=action;button.setAttribute('aria-label',label);
+        const button=makeButton('');button.className='gi-add-tile';button.dataset.w=action;button.setAttribute('aria-label',label);
         const caption=document.createElement('span');caption.textContent='Add';button.append(placeholder('+'),caption);return button;
     }
     function renderSprites() {
@@ -636,9 +657,10 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         }
         await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
         if (token !== revision || !dialog.open) return;
-        propertiesUI.refresh(); cardProfileUI.refresh(); startingTrustUI.refresh(); giftTrustUI.refresh(); starterDeckUI.refresh(); personaProfileUI.refresh(); burstAudioUI.refresh();
+        propertiesUI.refresh(); cardProfileUI.refresh(); startingTrustUI.refresh(); giftTrustUI.refresh(); starterDeckUI.refresh(); personaProfileUI.refresh(); if(tab!=='moveset')burstAudioUI.refresh();
         populateExpressions(); renderSprites(); content.send('READY');
-        const personaExpression = character.isPersona && sprites.find(x => spriteIdentity(x.path).name === personaSpriteSettings(getContext(),character.personaAvatar).expression);
+        const personaExpr = personaSpriteSettings(getContext(),character.personaAvatar).expression.toLowerCase();
+        const personaExpression = character.isPersona && sprites.find(x => spriteIdentity(x.path).name.toLowerCase() === personaExpr);
         if (personaExpression && personaExpression !== first) chooseSprite(personaExpression);
         if (!first && spriteDrafts(getContext(),folder()).length) chooseSprite(draftSprite(folder(),spriteDrafts(getContext(),folder())[0]));
         switchTab(tab);
@@ -646,7 +668,7 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
     }
     async function selectCharacter(c) {
         dialog.classList.remove('gi-cs-sweep');
-        character = c;expectArrival();paintElement();const cp=characterPreferences(getContext(),c.avatar);$('#gi-character-expression-mode').value=cp.expressionMode || 'inherit';$('#gi-character-scale').value=cp.scale ?? 100;$('#gi-manual-position').checked=cp.positionX!=null;$('#gi-character-x').value=cp.positionX ?? 50;$('#gi-character-x').disabled=cp.positionX==null;$('#gi-character-y').value=cp.offsetY ?? 0; selectedCG=undefined;$('#gi-cg-label').value='';$('#gi-cg-description').value='';$('#gi-cg-classifications').value='';$('.gi-cs-identity h3').textContent = c.name;
+        character = c;expectArrival();paintElement(false);const cp=characterPreferences(getContext(),c.avatar);$('#gi-character-expression-mode').value=cp.expressionMode || 'inherit';$('#gi-character-scale').value=cp.scale ?? 100;$('#gi-manual-position').checked=cp.positionX!=null;$('#gi-character-x').value=cp.positionX ?? 50;$('#gi-character-x').disabled=cp.positionX==null;$('#gi-character-y').value=cp.offsetY ?? 0; selectedCG=undefined;$('#gi-cg-label').value='';$('#gi-cg-description').value='';$('#gi-cg-classifications').value='';$('.gi-cs-identity h3').textContent = c.name;
         $('#gi-persona-display-control').hidden=!c.isPersona;
         $('.gi-takeover').hidden=Boolean(c.isPersona);$('[data-w="take-over"]').textContent=`Play as ${c.name}`;
         $('#gi-persona-visible').checked=Boolean(c.isPersona&&personaSpriteSettings(getContext(),c.personaAvatar).enabled);
@@ -657,8 +679,9 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         $('#gi-outfit').replaceChildren(...sets.map(x => new Option(x.label, x.folder)));
         $('#gi-outfit').value = equipped;
         $('#gi-outfit-folder').placeholder = `${origFolder(c).split('/')[0]}/Summer`;
-        dialog.querySelectorAll('.gi-roster button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.avatar === c.avatar)));
-        centreSelectedFace();
+        const activeKey = rosterKey(c);
+        dialog.querySelectorAll('.gi-roster button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.rosterKey === activeKey)));
+        if(dialog.open){fitRoster();centreSelectedFace();}
         await load();
     }
     async function changed(path = folder(), options) { await adapter.refreshNative?.(character); if (path === currentFolder()) await onChange(character,options); }
@@ -704,7 +727,8 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         if (name === 'set-cancel') { closeSetEditor(); return; }
         let uploaded = 0;
         task.send('WORK');
-        dialog.querySelectorAll('input, select, textarea, button:not([data-w="close"])').forEach(el => el.disabled = true);
+        const locked = [...dialog.querySelectorAll('input, select, textarea, button:not([data-w="close"])')].filter(el => !el.disabled);
+        for (const el of locked) el.disabled = true;
         try {
             if(name==='add-blank-sprite'){
                 const drafts=spriteDrafts(getContext(),folder()),name=nextSlotName('expression',[...sprites.map(s=>spriteIdentity(s.path).name),...drafts.map(d=>d.name)]);
@@ -758,7 +782,7 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
                     registerSet({ label, folder: path }); sets.push({ label, folder: path });
                     getContext().saveSettingsDebounced(); $('#gi-outfit').append(new Option(label, path)); $('#gi-outfit').value = path;
                     closeSetEditor(); await adapter.refreshNative?.(character); await load();
-                    status(copyFrom.length ? `Created ${label} with ${copyFrom.length} copied sprites. Use set equips it.` : `Created ${label}. Add sprites to fill it, then use Use set.`);
+                    status(copyFrom.length ? `Created ${label} with ${copyFrom.length} copied sprites. Equip set equips it.` : `Created ${label}. Add sprites to fill it, then use Equip set.`);
                 } else if (setMode === 'rename') {
                     const current = selectedSet();
                     if (!current) throw new Error('Choose a set first.');
@@ -766,7 +790,7 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
                     current.label = label; registerSet({ label, folder: current.folder });
                     registry()[regKey(character)].find(x => x.folder === current.folder).label = label;
                     getContext().saveSettingsDebounced(); $('#gi-outfit').selectedOptions[0].textContent = label;
-                    closeSetEditor(); $('.gi-current-outfit').textContent = `Equipped: ${sets.find(x => x.folder === currentFolder())?.label || currentFolder()}`;
+                    closeSetEditor();
                     status(`Renamed the set to ${label}.`);
                 }
             }
@@ -805,7 +829,15 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
                     return;
                 }
                 const copies=await adapter.rename(folder(),sprites,old,label),prefs=mediaSettings(getContext());
-                for(const copy of copies){prefs.archivedSprites[localMediaPath(copy.sprite.path)]=copy.archive.path;const files=prefs.spriteAudioFiles[spriteAudioKey(folder(),copy.sprite.path)];if(files)prefs.spriteAudioFiles[spriteAudioKey(folder(),copy.newPath)]=structuredClone(files);if(prefs.spriteScales?.[spriteAudioKey(folder(),copy.sprite.path)]!=null)prefs.spriteScales[spriteAudioKey(folder(),copy.newPath)]=prefs.spriteScales[spriteAudioKey(folder(),copy.sprite.path)];if(prefs.spriteTrust?.[spriteAudioKey(folder(),copy.sprite.path)]!=null)prefs.spriteTrust[spriteAudioKey(folder(),copy.newPath)]=prefs.spriteTrust[spriteAudioKey(folder(),copy.sprite.path)];}
+                for(const copy of copies){
+                    prefs.archivedSprites[localMediaPath(copy.sprite.path)]=copy.archive.path;
+                    const oldKey=spriteAudioKey(folder(),copy.sprite.path),newKey=spriteAudioKey(folder(),copy.newPath);
+                    if(oldKey===newKey)continue;
+                    if(prefs.spriteAudioFiles?.[oldKey]){prefs.spriteAudioFiles[newKey]=structuredClone(prefs.spriteAudioFiles[oldKey]);delete prefs.spriteAudioFiles[oldKey];}
+                    if(prefs.spriteAudioMuted?.[oldKey]!=null){prefs.spriteAudioMuted[newKey]=prefs.spriteAudioMuted[oldKey];delete prefs.spriteAudioMuted[oldKey];}
+                    if(prefs.spriteScales?.[oldKey]!=null){prefs.spriteScales[newKey]=prefs.spriteScales[oldKey];delete prefs.spriteScales[oldKey];}
+                    if(prefs.spriteTrust?.[oldKey]!=null){prefs.spriteTrust[newKey]=prefs.spriteTrust[oldKey];delete prefs.spriteTrust[oldKey];}
+                }
                 if(!expressionLabels.includes(label))registerExpression(getContext(),label);
                 const native=getContext().extensionSettings.expressions;if(native?.fallback_expression===old)native.fallback_expression=label;
                 getContext().saveSettingsDebounced();await changed(folder(),{renamedFrom:old,renamedTo:label});await load();status(`Renamed ${old} to ${label} in ${folder()}. Character Expressions has the new label.`);
@@ -821,12 +853,15 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
                 $('#gi-cg-audio-files').value='';renderCGAudio();status(`Added ${files.length} audio clips to ${selectedCG.label}.`);
             }
             if (name === 'upload-cg') {
-                const label=$('#gi-cg-label').value.trim(),description=$('#gi-cg-description').value.trim(),files=[...$('#gi-cg-files').files];
-                if(!label)throw new Error('Give this scene a label first.');if(!files.length)throw new Error('Choose artwork files first.');
+                const detailsShown=!$('.gi-cg-details').hidden;
+                const typedLabel=detailsShown?$('#gi-cg-label').value.trim():'',description=detailsShown?$('#gi-cg-description').value.trim():'',tags=detailsShown?classifications():[],files=[...$('#gi-cg-files').files];
+                if(detailsShown&&!typedLabel)throw new Error('Give this scene a label first.');if(!files.length)throw new Error('Choose artwork files first.');
                 for(const file of files){
                     const artwork=await mediaAdapter.upload(file,'cg');
-                    if(selectedCG?.blank){const id=selectedCG.id;Object.assign(selectedCG,artwork,{id,label,description,classifications:classifications(),blank:false});}
-                    else{const entry={...artwork,label,description,classifications:classifications(),audio:[]};cgs().push(entry);selectedCG=entry;}
+                    const stem=String(file.name || '').replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').trim().slice(0,50) || 'scene';
+                    const label=typedLabel || nextSlotName(stem,cgs().map(c=>c.label));
+                    if(selectedCG?.blank){const id=selectedCG.id;Object.assign(selectedCG,artwork,{id,label,description,classifications:tags,blank:false});}
+                    else{const entry={...artwork,label,description,classifications:tags,audio:[]};cgs().push(entry);selectedCG=entry;}
                     getContext().saveSettingsDebounced();
                 }
                 $('#gi-cg-files').value='';renderCGs();onMediaChange();status(`Added ${files.length} CG artworks for ${character.name}.`);
@@ -879,7 +914,7 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
             if (uploaded) { try { await changed(); await load(); } catch {} }
             status((uploaded ? `${uploaded} sprites uploaded before the error. ` : '') + (error.message || 'Sprite operation failed.'));
         }
-        finally { task.send('DONE'); dialog.querySelectorAll('input, select, textarea, button').forEach(el => el.disabled = false);paintOutfitState();$('#gi-character-x').disabled=!$('#gi-manual-position').checked;if(personaRefreshPending){personaRefreshPending=false;void renderRoster().catch(e=>status(e.message));} }
+        finally { task.send('DONE'); for (const el of locked) if (el.isConnected) el.disabled = false; paintOutfitState(); $('#gi-character-x').disabled=!$('#gi-manual-position').checked; if(personaRefreshPending){personaRefreshPending=false;void renderRoster().catch(e=>status(e.message));} }
     }
     dialog.addEventListener('click', e => { const name = e.target.closest('[data-w]')?.dataset.w; if (name) void action(name); }, {signal:abort.signal});
     const editCG=(id,event,apply)=>$(id).addEventListener(event,e=>{if(!selectedCG)return;apply(e.target);getContext().saveSettingsDebounced();},{signal:abort.signal});
@@ -914,7 +949,13 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         getContext().saveSettingsDebounced();void onChange(character,classification?{classification:true}:{presentation:true}).then(()=>status(trustChanged?'Required Trust saved.':classification?'Sprite classification mode saved.':'Scale and placement saved for this scene and future scenes.')).catch(e=>status(e.message));
     },{signal:abort.signal});
     $('#gi-outfit').addEventListener('change', () => { closeSetEditor(); if (!busy()) load().catch(e => status(e.message)); }, {signal:abort.signal});
-    dialog.addEventListener('close', () => { clearTimeout(pinchTimer); dialog.classList.remove('gi-pinching'); revision++; trimmer.reset(); content.send('CLOSE'); arrival=false;dialog.classList.remove('gi-cs-arrive','gi-cs-sweep');setZoom(false);backdrop.stop(); showArchive(false); opener?.focus(); }, {signal:abort.signal});
+    const syncModalOpen=()=>document.body.classList.toggle('gi-modal-open',Boolean(document.querySelector('#gi-battle[open], #gi-world-map[open], #gi-wardrobe[open]')));
+    dialog.addEventListener('close', () => {
+        // The browser queues this event. An already reopened dialog owns its new load.
+        if(dialog.open)return;
+        clearTimeout(pinchTimer);dialog.classList.remove('gi-pinching','gi-cs-ready');revision++;trimmer.reset();content.send('CLOSE');
+        arrival=false;dialog.classList.remove('gi-cs-arrive','gi-cs-sweep');setZoom(false);backdrop.stop();showArchive(false);syncModalOpen();opener?.focus();
+    }, {signal:abort.signal});
     // Q/E change character and W/S change section, as in the game. Text fields keep their letters.
     dialog.addEventListener('keydown', event => {
         // Escape leaves the character list before it leaves the screen, even from its search box.
@@ -947,9 +988,9 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         if(search.value){search.value='';paintRoster();}
         if(dialog.open)$('.gi-cs-archive-open').focus({preventScroll:true});
     }
-    function archiveCard(ctx,c){
-        const b=makeButton('',()=>{if(busy())return;showArchive(false);selectCharacter(c).catch(e=>status(e.message));}),element=characterProperties(ctx,c).element,icon=elementCrest(element)&&document.createElement('img');
-        b.dataset.element=element;b.dataset.giSound='section-profile';b.setAttribute('aria-label',c.isPersona?`${c.name} (your persona)`:c.name);b.setAttribute('aria-pressed',String(c.avatar===character?.avatar));
+    function archiveCard(ctx,c,element=characterProperties(ctx,c).element){
+        const b=makeButton('',()=>{if(busy())return;showArchive(false);selectCharacter(c).catch(e=>status(e.message));}),icon=elementCrest(element)&&document.createElement('img');
+        b.dataset.element=element;b.dataset.giSound='section-profile';b.setAttribute('aria-label',c.isPersona?`${c.name} (your persona)`:c.name);b.setAttribute('aria-pressed',String(rosterKey(c)===rosterKey(character)));
         const art=document.createElement('img');art.alt='';art.loading='lazy';art.src=circularCharacterAvatar(ctx,c);
         const face=document.createElement('span');face.className='gi-cs-archive-face';face.append(art);
         const label=document.createElement('span');label.className='gi-cs-archive-name';label.textContent=c.name;b.append(face,label);
@@ -957,14 +998,15 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         return b;
     }
     function paintRoster(){
-        const ctx=getContext(),persona=personaCard(ctx),party=roster(ctx).map(c=>c.avatar),view=rosterView(ctx);
-        const cards=(ctx.characters?.filter(c=>c?.avatar&&c?.name&&!isNarrator(c)) || []).map((c,i)=>({c,i,p:party.indexOf(c.avatar)})).sort((a,b)=>(a.p<0)-(b.p<0)||(a.p-b.p)||(a.i-b.i)).map(x=>x.c);
+        const ctx=getContext(),persona=personaCard(ctx),partyOrder=new Map(roster(ctx).map((c,i)=>[c.avatar,i])),view=rosterView(ctx);
         const hide=hideNonGenshin(ctx),query=fold($('#gi-character-search').value.trim()),selectedAvatar=character?.avatar ?? ctx.characters?.[ctx.characterId]?.avatar;
+        const played=playedAvatars(ctx);
+        const cards=(ctx.characters?.filter(c=>c?.avatar&&c?.name&&!isNarrator(c)&&!played.has(c.avatar)&&(!hide||hasGenshinTag(ctx,c)||c.avatar===selectedAvatar)) || []).map((c,i)=>({c,i,p:partyOrder.get(c.avatar) ?? -1})).sort((a,b)=>(a.p<0)-(b.p<0)||(a.p-b.p)||(a.i-b.i)).map(x=>x.c);
         const matches=c=>!query||fold(c.name).includes(query)||(c.tags || []).some(t=>fold(t).includes(query));
-        const traits=new Map([persona,...cards].filter(Boolean).map(c=>[c.avatar,rosterTraits(ctx,c)]));
-        const fits=c=>{const t=traits.get(c.avatar);return ['type','element','body','gender','region'].every(key=>!view[key]||t[key]===view[key]);};
-        const played=playedAvatars(ctx),visible=cards.filter(c=>!played.has(c.avatar)&&(!hide||hasGenshinTag(ctx,c)||c.avatar===selectedAvatar)&&matches(c)&&fits(c));
-        if(view.sort){const order=ROSTER_ORDER[view.sort],name=c=>c.name.toLowerCase();visible.sort((a,b)=>(order?order(traits.get(a.avatar))-order(traits.get(b.avatar)):0)||(view.sort==='region'?traits.get(a.avatar).region.localeCompare(traits.get(b.avatar).region):0)||name(a).localeCompare(name(b)));}
+        const traits=new Map([persona,...cards].filter(Boolean).map(c=>[c,rosterTraits(ctx,c)]));
+        const fits=c=>{const t=traits.get(c);return ['type','element','body','gender','region'].every(key=>!view[key]||t[key]===view[key]);};
+        const visible=cards.filter(c=>matches(c)&&fits(c));
+        if(view.sort){const order=ROSTER_ORDER[view.sort],name=c=>c.name.toLowerCase();visible.sort((a,b)=>(order?order(traits.get(a))-order(traits.get(b)):0)||(view.sort==='region'?traits.get(a).region.localeCompare(traits.get(b).region):0)||name(a).localeCompare(name(b)));}
         const characters=persona&&matches(persona)&&fits(persona)?[persona,...visible]:visible;
         const regions=[...new Set([...traits.values()].map(t=>t.region).filter(Boolean))].sort((a,b)=>regionRank(a)-regionRank(b)||a.localeCompare(b));
         const regionSelect=$('[data-roster="region"]');if(view.region&&!regions.includes(view.region))regions.push(view.region);
@@ -973,36 +1015,41 @@ export function mountWardrobe({host, getContext, onChange = async () => {}, onMe
         const filtered=['type','element','body','gender','region','sort'].some(key=>view[key]);
         $('.gi-roster-reset').hidden=!filtered&&!query;$('.gi-roster-count').textContent=`${characters.length} shown`;$('.gi-roster-empty').hidden=characters.length>0;$('.gi-cs-archive-open')?.toggleAttribute('data-filtered',!!query||!!['type','element','body','gender','region'].some(key=>view[key]));
         $('#gi-hide-non-genshin').checked=hide;
+        const activeKey=rosterKey(character);
         $('.gi-roster').replaceChildren(...characters.map(c=>{
-            const b=makeButton(c.name,()=>{if(!busy())selectCharacter(c).catch(e=>status(e.message));});b.dataset.avatar=c.avatar;b.dataset.giSound='section-profile';
+            const b=makeButton(c.name,()=>{if(!busy())selectCharacter(c).catch(e=>status(e.message));});b.dataset.avatar=c.avatar;b.dataset.rosterKey=rosterKey(c);b.dataset.giSound='section-profile';
             b.title=c.isPersona?`${c.name} (your persona)`:c.name;b.setAttribute('aria-label',b.title);
             if(c.isPersona){b.dataset.persona='true';const badge=document.createElement('span');badge.className='gi-persona-badge';badge.textContent='You';b.append(badge);}
-            if(party.includes(c.avatar))b.dataset.party='true';
+            if(!c.isPersona&&partyOrder.has(c.avatar))b.dataset.party='true';
             const img=document.createElement('img');img.alt='';img.loading='lazy';img.draggable=false;
             img.src=circularCharacterAvatar(ctx,c);
             const face=document.createElement('span');face.className='gi-roster-face';face.append(img);b.prepend(face);
-            if(c.avatar===character?.avatar)b.setAttribute('aria-pressed','true');
+            if(rosterKey(c)===activeKey)b.setAttribute('aria-pressed','true');
             return b;
         }));
-        if(!$('.gi-cs-archive').hidden)$('.gi-cs-archive-grid').replaceChildren(...characters.map(c=>archiveCard(ctx,c)));
+        if(!$('.gi-cs-archive').hidden)$('.gi-cs-archive-grid').replaceChildren(...characters.map(c=>archiveCard(ctx,c,traits.get(c)?.element)));
         return characters;
     }
     async function renderRoster(preferred){
         const ctx=getContext(),persona=personaCard(ctx),characters=paintRoster();
-        const chosen=characters.find(c=>c.avatar===preferred)||characters.find(c=>c.avatar===character?.avatar)||persona||ctx.characters?.[ctx.characterId]||characters[0];
+        const activeKey=rosterKey(character);
+        const chosen=(preferred&&characters.find(c=>rosterKey(c)===preferred||(!c.isPersona&&c.avatar===preferred)))||(preferred&&characters.find(c=>c.avatar===preferred))||(activeKey&&characters.find(c=>rosterKey(c)===activeKey))||persona||ctx.characters?.[ctx.characterId]||characters[0];
         if(chosen)await selectCharacter(chosen);else{paintElement();switchTab('attributes');status('Import a character to manage sprites.');}
     }
     characterAvatarsReady.then(()=>{if(!abort.signal.aborted&&dialog.open)paintRoster();});
     return {
         async open(options={}) {
             opener = document.activeElement;
-            if (!dialog.open) { dialog.showModal(); dialog.focus({preventScroll:true}); }
+            const openingFresh = !dialog.open;
+            if (openingFresh) { dialog.classList.remove('gi-cs-ready'); dialog.showModal(); syncModalOpen(); dialog.focus({preventScroll:true}); }
             backdrop.start();
             if (busy()) { status('Finishing the current sprite operation…'); personaRefreshPending = true; return; }
-            await renderRoster(options.persona?personaCard(getContext())?.avatar:options.avatar);
+            const persona=personaCard(getContext());
+            await renderRoster(options.persona?rosterKey(persona):options.avatar);
+            if (openingFresh && dialog.open) requestAnimationFrame(() => { if (dialog.open) dialog.classList.add('gi-cs-ready'); });
         },
-        async refreshPersona(){if(!dialog.open)return;if(busy()){personaRefreshPending=true;return;}await renderRoster(character?.isPersona?personaCard(getContext())?.avatar:undefined);},
-        close() { if (dialog.open) dialog.close(); },
-        dispose() { clearTimeout(pinchTimer); revision++; abort.abort(); backdrop.dispose(); trimmer.reset(); propertiesUI.dispose();cardProfileUI.dispose();startingTrustUI.dispose();giftTrustUI.dispose();starterDeckUI.dispose();movesetUI.dispose();combatArtUI.dispose();burstAudioUI.dispose();personaProfileUI.dispose();dialog.close(); dialog.remove(); },
+        async refreshPersona(){if(!dialog.open)return;if(busy()){personaRefreshPending=true;return;}await renderRoster(character?.isPersona?rosterKey(personaCard(getContext())):undefined);},
+        close() { if (dialog.open) dialog.close(); syncModalOpen(); },
+        dispose() { clearTimeout(pinchTimer); revision++; abort.abort(); backdrop.dispose(); trimmer.reset(); propertiesUI.dispose();cardProfileUI.dispose();startingTrustUI.dispose();giftTrustUI.dispose();starterDeckUI.dispose();movesetUI.dispose();combatArtUI.dispose();burstAudioUI.dispose();personaProfileUI.dispose();dialog.close(); dialog.remove(); syncModalOpen(); },
     };
 }
